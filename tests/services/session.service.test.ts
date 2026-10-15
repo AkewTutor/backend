@@ -101,8 +101,20 @@ describe('generateSessionsForCohort', () => {
       status: 'PENDING_PAYMENT',
     });
     (prisma.availabilitySlot.findMany as any).mockResolvedValue([
-      { id: 'slot-1', tutorId: TUTOR_ID, isRecurring: true },
-      { id: 'slot-2', tutorId: TUTOR_ID, isRecurring: true },
+      {
+        id: 'slot-1',
+        tutorId: TUTOR_ID,
+        isRecurring: true,
+        startTime: new Date('2026-01-05T16:00:00Z'),
+        endTime: new Date('2026-01-05T18:00:00Z'),
+      },
+      {
+        id: 'slot-2',
+        tutorId: TUTOR_ID,
+        isRecurring: true,
+        startTime: new Date('2026-01-07T16:00:00Z'),
+        endTime: new Date('2026-01-07T18:00:00Z'),
+      },
     ]);
     (prisma.scheduledSession.findMany as any).mockResolvedValue([]);
     (prisma.cohort.update as any).mockResolvedValue({ id: COHORT_ID, sessionsPerWeek: 2 });
@@ -184,152 +196,138 @@ describe('generateSessionsForCohort', () => {
     expect(sessionsPerWeekChanged).toBe(false);
   });
 
-  it('[Phase 4 — Review §6.1] weekly recurring sessions keep the same local wall-clock time across a DST transition', async () => {
-    // America/New_York DST spring-forward in 2026 is 2026-03-08. A recurring
-    // slot agreed as "4:00 PM Eastern" is stored as the UTC instant for that
-    // local time on its anchor date. Each subsequent weekly occurrence must
-    // still land on 4:00 PM Eastern, even though the UTC offset shifts by an
-    // hour across the transition (EST = UTC-5, EDT = UTC-4).
-    (prisma.cohort.findUnique as any).mockResolvedValue({
-      id: COHORT_ID,
-      tutorId: TUTOR_ID,
-      sessionsPerWeek: null,
-      status: 'PENDING_PAYMENT',
-    });
-    (prisma.availabilitySlot.findMany as any).mockResolvedValue([
-      {
-        id: 'slot-dst',
+  it('[#34] sessions are future-dated, 7 days apart and keep the same UTC time across a US DST change', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-14T09:00:00Z'));
+    try {
+      (prisma.cohort.findUnique as any).mockResolvedValue({
+        id: COHORT_ID,
         tutorId: TUTOR_ID,
-        isRecurring: true,
-        // 4:00 PM EST on 2026-03-01 (before the transition) = 21:00 UTC.
-        startTime: new Date('2026-03-01T21:00:00Z'),
-        endTime: new Date('2026-03-01T22:00:00Z'),
-      },
-    ]);
-    (prisma.scheduledSession.findMany as any).mockResolvedValue([]);
-    (prisma.cohort.update as any).mockResolvedValue({ id: COHORT_ID, sessionsPerWeek: 1 });
-    (prisma.scheduledSession.createMany as any).mockResolvedValue({ count: 4 });
+        sessionsPerWeek: null,
+        status: 'PENDING_PAYMENT',
+      });
+      (prisma.availabilitySlot.findMany as any).mockResolvedValue([
+        {
+          id: 'slot-mon',
+          tutorId: TUTOR_ID,
+          isRecurring: true,
+          startTime: new Date('2026-01-05T16:00:00Z'), // a Monday, 9 months back
+          endTime: new Date('2026-01-05T18:00:00Z'),
+        },
+      ]);
+      (prisma.scheduledSession.findMany as any).mockResolvedValue([]);
+      (prisma.cohort.update as any).mockResolvedValue({ id: COHORT_ID, sessionsPerWeek: 1 });
+      (prisma.scheduledSession.createMany as any).mockResolvedValue({ count: 4 });
 
-    await generateSessionsForCohort(COHORT_ID);
+      await generateSessionsForCohort(COHORT_ID);
 
-    const createManyArg = (prisma.scheduledSession.createMany as any).mock.calls[0][0];
-    const localHours = createManyArg.data.map((row: any) => {
-      const formatted = new Intl.DateTimeFormat('en-US', {
-        timeZone: 'America/New_York',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      }).format(new Date(row.scheduledStart));
-      return formatted;
-    });
-
-    expect(new Set(localHours).size).toBe(1);
+      const rows = (prisma.scheduledSession.createMany as any).mock.calls[0][0].data;
+      expect(rows).toHaveLength(4);
+      for (const r of rows) {
+        expect(r.scheduledStart.getTime()).toBeGreaterThan(Date.now());
+        expect(r.scheduledStart.getUTCDay()).toBe(1); // Monday
+        expect(r.scheduledStart.getUTCHours()).toBe(16); // same UTC hour, across 2026-11-01 US DST end
+        expect(r.scheduledEnd.getTime() - r.scheduledStart.getTime()).toBe(2 * 60 * 60 * 1000);
+      }
+      for (let i = 1; i < rows.length; i++) {
+        expect(rows[i].scheduledStart.getTime() - rows[i - 1].scheduledStart.getTime()).toBe(
+          7 * 24 * 60 * 60 * 1000,
+        );
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
 describe('provideJitsiLink', () => {
+  const URL_ = 'https://meet.jit.si/abc';
+  const mockSession = (over: Record<string, unknown>) =>
+    (prisma.scheduledSession.findUnique as any).mockResolvedValue({
+      id: SESSION_ID,
+      tutorId: TUTOR_ID,
+      scheduledStart: new Date('2026-09-08T15:20:00Z'), // 20 min away
+      scheduledEnd: new Date('2026-09-08T17:20:00Z'),
+      jitsiLinkUrl: null,
+      status: 'SCHEDULED',
+      ...over,
+    });
+
   beforeEach(() => {
     resetMocks();
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-09-08T15:00:00Z'));
+    (prisma.scheduledSession.update as any).mockResolvedValue({
+      id: SESSION_ID,
+      jitsiLinkUrl: URL_,
+      jitsiLinkSentAt: new Date(),
+    });
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('resolves providedLateNotice: false when submitted ≥30 minutes before start', async () => {
-    (prisma.scheduledSession.findUnique as any).mockResolvedValue({
-      id: SESSION_ID,
-      tutorId: TUTOR_ID,
-      scheduledStart: new Date('2026-09-08T15:45:00Z'), // 45 min away
-      status: 'SCHEDULED',
-    });
-    (prisma.scheduledSession.update as any).mockResolvedValue({
-      id: SESSION_ID,
-      jitsiLinkUrl: 'https://meet.jit.si/abc',
-      jitsiLinkSentAt: new Date(),
-      providedLateNotice: false,
-    });
-
-    const result = await provideJitsiLink(TUTOR_ID, SESSION_ID, 'https://meet.jit.si/abc');
-
-    expect(result).toMatchObject({ providedLateNotice: false });
-    expect(result.id).toBe(SESSION_ID);
-    expect(result.jitsiLinkUrl).toBe('https://meet.jit.si/abc');
-    expect(result.jitsiLinkSentAt).toBeTruthy();
+  it('saves the link inside the 30-minute window with providedLateNotice: false', async () => {
+    mockSession({});
+    const result = await provideJitsiLink(TUTOR_ID, SESSION_ID, URL_);
+    expect(result).toMatchObject({ id: SESSION_ID, jitsiLinkUrl: URL_, providedLateNotice: false });
   });
 
-  it('resolves providedLateNotice: false at exactly the 30-minute boundary', async () => {
-    (prisma.scheduledSession.findUnique as any).mockResolvedValue({
-      id: SESSION_ID,
-      tutorId: TUTOR_ID,
-      scheduledStart: new Date('2026-09-08T15:30:00Z'), // exactly 30 min away
-      status: 'SCHEDULED',
-    });
-    (prisma.scheduledSession.update as any).mockResolvedValue({
-      id: SESSION_ID,
-      jitsiLinkUrl: 'https://meet.jit.si/abc',
-      jitsiLinkSentAt: new Date(),
-      providedLateNotice: false,
-    });
-
-    const result = await provideJitsiLink(TUTOR_ID, SESSION_ID, 'https://meet.jit.si/abc');
-
-    expect(result.providedLateNotice).toBe(false);
+  it('accepts exactly 30 minutes before the start', async () => {
+    mockSession({ scheduledStart: new Date('2026-09-08T15:30:00Z') });
+    await expect(provideJitsiLink(TUTOR_ID, SESSION_ID, URL_)).resolves.toBeTruthy();
   });
 
-  it('resolves successfully (not blocked) with providedLateNotice: true under 30 minutes before start', async () => {
-    (prisma.scheduledSession.findUnique as any).mockResolvedValue({
-      id: SESSION_ID,
-      tutorId: TUTOR_ID,
-      scheduledStart: new Date('2026-09-08T15:10:00Z'), // 10 min away
-      status: 'SCHEDULED',
+  it('rejects with 400 earlier than 30 minutes before the start', async () => {
+    mockSession({ scheduledStart: new Date('2026-09-08T15:45:00Z') });
+    await expect(provideJitsiLink(TUTOR_ID, SESSION_ID, URL_)).rejects.toMatchObject({
+      statusCode: 400,
     });
-    (prisma.scheduledSession.update as any).mockResolvedValue({
-      id: SESSION_ID,
-      jitsiLinkUrl: 'https://meet.jit.si/abc',
-      jitsiLinkSentAt: new Date(),
-      providedLateNotice: true,
-    });
-
-    const result = await provideJitsiLink(TUTOR_ID, SESSION_ID, 'https://meet.jit.si/abc');
-
-    expect(result.providedLateNotice).toBe(true);
+    expect(prisma.scheduledSession.update).not.toHaveBeenCalled();
   });
 
-  it('still resolves (not rejected) with providedLateNotice: true even when scheduledStart is already in the past', async () => {
-    (prisma.scheduledSession.findUnique as any).mockResolvedValue({
-      id: SESSION_ID,
-      tutorId: TUTOR_ID,
-      scheduledStart: new Date('2026-09-08T14:30:00Z'), // 30 min in the past
-      status: 'SCHEDULED',
+  it('lets the tutor change an existing link before the class starts', async () => {
+    mockSession({ jitsiLinkUrl: 'https://meet.jit.si/old' });
+    await expect(provideJitsiLink(TUTOR_ID, SESSION_ID, URL_)).resolves.toMatchObject({
+      jitsiLinkUrl: URL_,
     });
-    (prisma.scheduledSession.update as any).mockResolvedValue({
-      id: SESSION_ID,
-      jitsiLinkUrl: 'https://meet.jit.si/abc',
-      jitsiLinkSentAt: new Date(),
-      providedLateNotice: true,
-    });
+  });
 
-    await expect(
-      provideJitsiLink(TUTOR_ID, SESSION_ID, 'https://meet.jit.si/abc'),
-    ).resolves.toMatchObject({
+  it('rejects with 409 changing an existing link after the class has started', async () => {
+    mockSession({
+      scheduledStart: new Date('2026-09-08T14:50:00Z'),
+      jitsiLinkUrl: 'https://meet.jit.si/old',
+    });
+    await expect(provideJitsiLink(TUTOR_ID, SESSION_ID, URL_)).rejects.toMatchObject({
+      statusCode: 409,
+    });
+  });
+
+  it('still allows a first link after the start with providedLateNotice: true', async () => {
+    mockSession({ scheduledStart: new Date('2026-09-08T14:50:00Z') });
+    await expect(provideJitsiLink(TUTOR_ID, SESSION_ID, URL_)).resolves.toMatchObject({
       providedLateNotice: true,
     });
   });
 
-  it('non-assigned tutor rejected (IDOR) — ApiError(403, "Not authorized to provide a link for this session")', async () => {
-    (prisma.scheduledSession.findUnique as any).mockResolvedValue({
-      id: SESSION_ID,
-      tutorId: TUTOR_ID,
-      scheduledStart: new Date('2026-09-08T15:45:00Z'),
-      status: 'SCHEDULED',
+  it('rejects with 400 once the class has ended or is not upcoming', async () => {
+    mockSession({
+      scheduledStart: new Date('2026-09-08T12:00:00Z'),
+      scheduledEnd: new Date('2026-09-08T14:00:00Z'),
     });
+    await expect(provideJitsiLink(TUTOR_ID, SESSION_ID, URL_)).rejects.toMatchObject({
+      statusCode: 400,
+    });
+    mockSession({ status: 'COMPLETED' });
+    await expect(provideJitsiLink(TUTOR_ID, SESSION_ID, URL_)).rejects.toMatchObject({
+      statusCode: 400,
+    });
+  });
 
-    await expect(
-      provideJitsiLink('some-other-tutor', SESSION_ID, 'https://meet.jit.si/abc'),
-    ).rejects.toMatchObject({
+  it('non-assigned tutor rejected (IDOR) with 403', async () => {
+    mockSession({});
+    await expect(provideJitsiLink('some-other-tutor', SESSION_ID, URL_)).rejects.toMatchObject({
       statusCode: 403,
       message: 'Not authorized to provide a link for this session',
     });
@@ -453,6 +451,8 @@ describe('markCompleted', () => {
       id: SESSION_ID,
       tutorId: TUTOR_ID,
       status: 'SCHEDULED',
+      jitsiLinkUrl: 'https://meet.jit.si/x',
+      scheduledEnd: new Date(Date.now() - 60 * 60_000),
     });
     (prisma.scheduledSession.update as any).mockResolvedValue({
       id: SESSION_ID,
@@ -462,6 +462,30 @@ describe('markCompleted', () => {
     const result = await markCompleted(TUTOR_ID, SESSION_ID);
 
     expect(result).toEqual({ id: SESSION_ID, status: 'COMPLETED' });
+  });
+
+  it('rejects completion before the class has ended with ApiError(400)', async () => {
+    (prisma.scheduledSession.findUnique as any).mockResolvedValue({
+      id: SESSION_ID,
+      tutorId: TUTOR_ID,
+      status: 'SCHEDULED',
+      jitsiLinkUrl: 'https://meet.jit.si/x',
+      scheduledEnd: new Date(Date.now() + 60 * 60_000),
+    });
+    await expect(markCompleted(TUTOR_ID, SESSION_ID)).rejects.toMatchObject({ statusCode: 400 });
+    expect(prisma.scheduledSession.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects completion of an ended class that has no link with ApiError(400)', async () => {
+    (prisma.scheduledSession.findUnique as any).mockResolvedValue({
+      id: SESSION_ID,
+      tutorId: TUTOR_ID,
+      status: 'SCHEDULED',
+      jitsiLinkUrl: null,
+      scheduledEnd: new Date(Date.now() - 60 * 60_000),
+    });
+    await expect(markCompleted(TUTOR_ID, SESSION_ID)).rejects.toMatchObject({ statusCode: 400 });
+    expect(prisma.scheduledSession.update).not.toHaveBeenCalled();
   });
 
   it.each(['COMPLETED', 'MISSED', 'CANCELLED'])(

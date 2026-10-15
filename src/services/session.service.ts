@@ -27,42 +27,27 @@ export async function generateSessionsForCohort(cohortId: string): Promise<{ cre
     return { created: 0 };
   }
 
-  // To map the slots correctly, we need to generate dates
-  // For each recurring slot, we create 4 sessions spaced by 7 days.
-  const sessionsToCreate = [];
+  // Slots store a fixed anchor date; roll each one forward to its first occurrence
+  // after now (UTC), then add plain 7-day UTC steps.
+  const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const sessionsToCreate: Array<{
+    cohortId: string;
+    scheduledStart: Date;
+    scheduledEnd: Date;
+    status: 'SCHEDULED';
+  }> = [];
   for (const slot of recurringSlots) {
+    const anchorStart = new Date(slot.startTime).getTime();
+    const anchorEnd = new Date(slot.endTime).getTime();
+    if (Number.isNaN(anchorStart) || Number.isNaN(anchorEnd)) continue;
+    const weeksToSkip = anchorStart > now ? 0 : Math.ceil((now - anchorStart) / WEEK_MS);
     for (let week = 0; week < 4; week++) {
-      const start = new Date(slot.startTime);
-      const end = new Date(slot.endTime);
-
-      const shiftDate = (date: Date, w: number) => {
-        if (isNaN(date.getTime())) return new Date(date);
-        if (w === 0) return new Date(date);
-        const options: Intl.DateTimeFormatOptions = {
-          timeZone: 'America/New_York',
-          hour: 'numeric',
-          hourCycle: 'h23',
-        };
-        const getNYHour = (d: Date) =>
-          parseInt(new Intl.DateTimeFormat('en-US', options).format(d), 10);
-
-        const targetHour = getNYHour(date);
-        const nextDate = new Date(date.getTime() + w * 7 * 24 * 60 * 60 * 1000);
-        const newHour = getNYHour(nextDate);
-
-        if (newHour !== targetHour) {
-          let diff = newHour - targetHour;
-          if (diff > 12) diff -= 24;
-          if (diff < -12) diff += 24;
-          nextDate.setTime(nextDate.getTime() - diff * 60 * 60 * 1000);
-        }
-        return nextDate;
-      };
-
+      const offset = (weeksToSkip + week) * WEEK_MS;
       sessionsToCreate.push({
         cohortId,
-        scheduledStart: shiftDate(start, week),
-        scheduledEnd: shiftDate(end, week),
+        scheduledStart: new Date(anchorStart + offset),
+        scheduledEnd: new Date(anchorEnd + offset),
         status: 'SCHEDULED' as const,
       });
     }
@@ -74,6 +59,9 @@ export async function generateSessionsForCohort(cohortId: string): Promise<{ cre
 
   return { created: result.count };
 }
+
+/** Minutes before the start from which the tutor may add or change the Jitsi link. */
+export const LINK_WINDOW_MINUTES = 30;
 
 export async function provideJitsiLink(tutorId: string, sessionId: string, jitsiLinkUrl: string) {
   const session = await prisma.scheduledSession.findUnique({
@@ -88,9 +76,34 @@ export async function provideJitsiLink(tutorId: string, sessionId: string, jitsi
     throw new ApiError(403, 'Not authorized to provide a link for this session');
   }
 
+  if (!['SCHEDULED', 'RESCHEDULED'].includes(session.status)) {
+    throw new ApiError(400, 'A link can only be added to an upcoming class');
+  }
+
   const now = new Date();
   const diffMinutes = (session.scheduledStart.getTime() - now.getTime()) / (1000 * 60);
-  const providedLateNotice = diffMinutes < 30;
+  const started = diffMinutes <= 0;
+
+  // The link can only be added or changed from LINK_WINDOW_MINUTES before the start.
+  if (diffMinutes > LINK_WINDOW_MINUTES) {
+    throw new ApiError(
+      400,
+      `You can add the link from ${LINK_WINDOW_MINUTES} minutes before the class starts`,
+    );
+  }
+  if (started) {
+    // Once the class has started an existing link is final; a missing link may still be added.
+    if (session.jitsiLinkUrl) {
+      throw new ApiError(
+        409,
+        'The class has already started, so the link can no longer be changed',
+      );
+    }
+    if (session.scheduledEnd && now >= session.scheduledEnd) {
+      throw new ApiError(400, 'This class has already ended');
+    }
+  }
+  const providedLateNotice = started;
 
   const updated = await prisma.scheduledSession.update({
     where: { id: sessionId },
@@ -147,6 +160,14 @@ export async function markCompleted(tutorId: string, sessionId: string) {
 
   if (['COMPLETED', 'MISSED', 'CANCELLED'].includes(session.status)) {
     throw new ApiError(409, "This session's status cannot be changed");
+  }
+
+  // A class can only be completed after it has ended, and only if a link was delivered.
+  if (session.scheduledEnd && new Date() < session.scheduledEnd) {
+    throw new ApiError(400, 'The class has not ended yet');
+  }
+  if (!session.jitsiLinkUrl) {
+    throw new ApiError(400, "A class without a link can't be marked completed");
   }
 
   return prisma.scheduledSession.update({
