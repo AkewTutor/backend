@@ -243,6 +243,11 @@ export async function listMySessions(callerId: string, callerRole: string, optio
     where,
     orderBy: { scheduledStart: 'asc' },
     include: {
+      rescheduleRequests: {
+        where: { status: 'PENDING_REVIEW' },
+        select: { id: true, requestedNewStart: true },
+        take: 1,
+      },
       cohort: {
         select: {
           format: true,
@@ -254,8 +259,9 @@ export async function listMySessions(callerId: string, callerRole: string, optio
     },
   });
 
-  const all = rows.map(({ cohort, ...session }: any) => ({
+  const all = rows.map(({ cohort, rescheduleRequests, ...session }: any) => ({
     ...session,
+    pendingReschedule: rescheduleRequests?.[0] ?? null,
     subjectName: cohort?.subject?.name ?? null,
     tutorName: cohort?.tutor?.user?.name ?? null,
     format: cohort?.format ?? null,

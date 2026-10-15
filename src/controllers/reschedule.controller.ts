@@ -12,7 +12,8 @@ export const requestReschedule = async (req: Request, res: Response, next: NextF
       sessionId,
       new Date(requestedNewStart),
     );
-    res.status(HTTP_STATUS.OK).json(new SuccessResponse(HTTP_STATUS.OK, 'OK', result));
+    const code = (result as any).pendingApproval ? 202 : HTTP_STATUS.OK;
+    res.status(code).json(new SuccessResponse(code, 'OK', result));
   } catch (error) {
     next(error);
   }

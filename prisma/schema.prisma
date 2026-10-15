@@ -620,6 +620,13 @@ enum RescheduleClassification {
   SAME_DAY_MISS
 }
 
+enum RescheduleStatus {
+  APPLIED
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+}
+
 enum MissCause {
   TUTOR
   STUDENT
@@ -670,6 +677,9 @@ model RescheduleRequest {
   noticeHours       Decimal
   classification    RescheduleClassification
   createdAt         DateTime                 @default(now())
+  status       RescheduleStatus @default(APPLIED)
+  reviewedById String?
+  reviewedAt   DateTime?
 
   session     ScheduledSession @relation(fields: [sessionId], references: [id])
   requestedBy User             @relation(fields: [requestedById], references: [id])
