@@ -94,7 +94,21 @@ export async function requestReschedule(
 
   await prisma.scheduledSession.update({
     where: { id: sessionId },
-    data: { scheduledStart: requestedNewStart },
+    data: {
+      scheduledStart: requestedNewStart,
+      // Keep the class length: the end moves with the start.
+      ...(session.scheduledEnd
+        ? {
+            scheduledEnd: new Date(
+              requestedNewStart.getTime() +
+                Math.max(
+                  session.scheduledEnd.getTime() - session.scheduledStart.getTime(),
+                  60 * 60 * 1000,
+                ),
+            ),
+          }
+        : {}),
+    },
   });
 
   return request;

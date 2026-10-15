@@ -27,6 +27,12 @@ vi.mock('../../src/config/db.js', () => ({
       findFirst: vi.fn(),
       findMany: vi.fn(),
     },
+    parentProfile: {
+      findUnique: vi.fn(),
+    },
+    parentStudentRelationship: {
+      findFirst: vi.fn(),
+    },
     scheduledSession: {
       findUnique: vi.fn(),
       findMany: vi.fn(),
@@ -534,5 +540,253 @@ describe('listMySessions / getSession (co-located reads)', () => {
 
     const findManyArg = (prisma.scheduledSession.findMany as any).mock.calls[0][0];
     expect(JSON.stringify(findManyArg)).toContain(COHORT_ID);
+  });
+});
+
+describe('listMySessions — scoping, upcoming filter and shape', () => {
+  beforeEach(resetMocks);
+
+  const row = (over: Record<string, unknown> = {}) => ({
+    id: SESSION_ID,
+    cohortId: COHORT_ID,
+    scheduledStart: new Date('2026-10-26T16:00:00Z'),
+    scheduledEnd: new Date('2026-10-26T18:00:00Z'),
+    status: 'SCHEDULED',
+    cohort: {
+      format: 'ONE_TO_THREE',
+      subject: { name: 'Mathematics' },
+      tutor: { user: { name: 'Hana' } },
+      memberships: [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }],
+    },
+    ...over,
+  });
+
+  async function list(role: string, id: string, options?: any) {
+    const { listMySessions } = await import('../../src/services/session.service.js');
+    return listMySessions(id, role, options);
+  }
+
+  it('student: only paid, not-ended memberships count, so unpaid or ended members see no sessions', async () => {
+    (prisma.cohortMembership.findMany as any).mockResolvedValue([]);
+    (prisma.scheduledSession.findMany as any).mockResolvedValue([]);
+
+    await list('STUDENT', STUDENT_ID);
+
+    const arg = (prisma.cohortMembership.findMany as any).mock.calls[0][0];
+    expect(arg.where).toMatchObject({
+      studentId: STUDENT_ID,
+      billingCycleAnchorDate: { not: null },
+      status: { not: 'ENDED' },
+    });
+  });
+
+  it('student on hold gets the 403 from assertAccountStatusAllowsAccess, not an empty list', async () => {
+    (assertAccountStatusAllowsAccess as any).mockRejectedValue(new ApiError(403, 'on hold'));
+    await expect(list('STUDENT', STUDENT_ID)).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('upcoming=true filters to sessions that have not ended, calendar statuses only, soonest first', async () => {
+    (prisma.cohortMembership.findMany as any).mockResolvedValue([{ cohortId: COHORT_ID }]);
+    (prisma.scheduledSession.findMany as any).mockResolvedValue([]);
+
+    await list('STUDENT', STUDENT_ID, { upcoming: 'true' });
+
+    const arg = (prisma.scheduledSession.findMany as any).mock.calls[0][0];
+    expect(arg.where.scheduledEnd.gte).toBeInstanceOf(Date);
+    expect(arg.where.status).toEqual({
+      in: ['SCHEDULED', 'RESCHEDULED', 'PAYMENT_PAUSE_RESCHEDULED'],
+    });
+    expect(arg.orderBy).toEqual({ scheduledStart: 'asc' });
+  });
+
+  it('without upcoming the status and end filters are absent (complaint picker keeps past sessions)', async () => {
+    (prisma.cohortMembership.findMany as any).mockResolvedValue([{ cohortId: COHORT_ID }]);
+    (prisma.scheduledSession.findMany as any).mockResolvedValue([]);
+
+    await list('STUDENT', STUDENT_ID);
+
+    const arg = (prisma.scheduledSession.findMany as any).mock.calls[0][0];
+    expect(arg.where.scheduledEnd).toBeUndefined();
+    expect(arg.where.status).toBeUndefined();
+  });
+
+  it('returns subject, tutor, format and paid member count, and never other students', async () => {
+    (prisma.cohortMembership.findMany as any).mockResolvedValue([{ cohortId: COHORT_ID }]);
+    (prisma.scheduledSession.findMany as any).mockResolvedValue([row()]);
+
+    const result = await list('STUDENT', STUDENT_ID, { upcoming: 'true' });
+
+    expect(result).toMatchObject({ page: 1, limit: 20, total: 1 });
+    expect(result.sessions[0]).toMatchObject({
+      id: SESSION_ID,
+      subjectName: 'Mathematics',
+      tutorName: 'Hana',
+      format: 'ONE_TO_THREE',
+      memberCount: 3,
+    });
+    expect(result.sessions[0]).not.toHaveProperty('cohort');
+  });
+
+  it('pages the result', async () => {
+    (prisma.cohortMembership.findMany as any).mockResolvedValue([{ cohortId: COHORT_ID }]);
+    (prisma.scheduledSession.findMany as any).mockResolvedValue([
+      row({ id: 'a' }),
+      row({ id: 'b' }),
+      row({ id: 'c' }),
+    ]);
+
+    const result = await list('STUDENT', STUDENT_ID, { page: '2', limit: '2' });
+
+    expect(result.total).toBe(3);
+    expect(result.sessions.map((s: any) => s.id)).toEqual(['c']);
+  });
+
+  it('tutor: scoped to their own cohorts', async () => {
+    (prisma.scheduledSession.findMany as any).mockResolvedValue([]);
+    await list('TUTOR', TUTOR_ID);
+    const arg = (prisma.scheduledSession.findMany as any).mock.calls[0][0];
+    expect(arg.where.cohort).toEqual({ tutorId: TUTOR_ID });
+  });
+
+  it('parent: studentId is required (400)', async () => {
+    await expect(list('PARENT', 'parent-user')).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('parent: an unlinked or non-ACTIVE guardian link is refused (403)', async () => {
+    (prisma.parentProfile.findUnique as any).mockResolvedValue({ id: PARENT_ID });
+    (prisma.parentStudentRelationship.findFirst as any).mockResolvedValue(null);
+    await expect(list('PARENT', 'parent-user', { studentId: STUDENT_ID })).rejects.toMatchObject({
+      statusCode: 403,
+    });
+  });
+
+  it("parent with an ACTIVE link sees the child's sessions", async () => {
+    (prisma.parentProfile.findUnique as any).mockResolvedValue({ id: PARENT_ID });
+    (prisma.parentStudentRelationship.findFirst as any).mockResolvedValue({ id: 'rel-1' });
+    (prisma.cohortMembership.findMany as any).mockResolvedValue([{ cohortId: COHORT_ID }]);
+    (prisma.scheduledSession.findMany as any).mockResolvedValue([row()]);
+
+    const result = await list('PARENT', 'parent-user', { studentId: STUDENT_ID });
+
+    expect(result.sessions).toHaveLength(1);
+    expect(assertAccountStatusAllowsAccess).toHaveBeenCalledWith(STUDENT_ID);
+  });
+});
+
+describe('listMySessions — scoping, upcoming filter and shape', () => {
+  beforeEach(resetMocks);
+
+  const row = (over: Record<string, unknown> = {}) => ({
+    id: SESSION_ID,
+    cohortId: COHORT_ID,
+    scheduledStart: new Date('2026-10-26T16:00:00Z'),
+    scheduledEnd: new Date('2026-10-26T18:00:00Z'),
+    status: 'SCHEDULED',
+    jitsiLinkUrl: null,
+    cohort: {
+      format: 'ONE_TO_THREE',
+      subject: { name: 'Mathematics' },
+      tutor: { user: { name: 'Tutor One' } },
+      memberships: [{ id: 'm1' }, { id: 'm2' }],
+    },
+    ...over,
+  });
+
+  it('student sees only cohorts where their membership is ACTIVE (unpaid and ended are excluded)', async () => {
+    (prisma.cohortMembership.findMany as any).mockResolvedValue([{ cohortId: COHORT_ID }]);
+    (prisma.scheduledSession.findMany as any).mockResolvedValue([]);
+
+    const { listMySessions } = await import('../../src/services/session.service.js');
+    await listMySessions(STUDENT_ID, 'STUDENT');
+
+    expect(prisma.cohortMembership.findMany).toHaveBeenCalledWith({
+      where: {
+        studentId: STUDENT_ID,
+        billingCycleAnchorDate: { not: null },
+        status: { not: 'ENDED' },
+      },
+    });
+    expect(assertAccountStatusAllowsAccess).toHaveBeenCalledWith(STUDENT_ID);
+  });
+
+  it('upcoming=true keeps open, not-yet-ended sessions and sorts soonest first', async () => {
+    (prisma.cohortMembership.findMany as any).mockResolvedValue([{ cohortId: COHORT_ID }]);
+    (prisma.scheduledSession.findMany as any).mockResolvedValue([]);
+
+    const { listMySessions } = await import('../../src/services/session.service.js');
+    await listMySessions(STUDENT_ID, 'STUDENT', { upcoming: 'true' });
+
+    const arg = (prisma.scheduledSession.findMany as any).mock.calls[0][0];
+    expect(arg.orderBy).toEqual({ scheduledStart: 'asc' });
+    expect(arg.where.scheduledEnd.gte).toBeInstanceOf(Date);
+    expect(arg.where.status.in).toEqual(['SCHEDULED', 'RESCHEDULED', 'PAYMENT_PAUSE_RESCHEDULED']);
+  });
+
+  it('adds subject, tutor, format and a head count, and hides the raw cohort', async () => {
+    (prisma.cohortMembership.findMany as any).mockResolvedValue([{ cohortId: COHORT_ID }]);
+    (prisma.scheduledSession.findMany as any).mockResolvedValue([row()]);
+
+    const { listMySessions } = await import('../../src/services/session.service.js');
+    const result = await listMySessions(STUDENT_ID, 'STUDENT');
+
+    expect(result.total).toBe(1);
+    expect(result.sessions[0]).toMatchObject({
+      subjectName: 'Mathematics',
+      tutorName: 'Tutor One',
+      format: 'ONE_TO_THREE',
+      memberCount: 2,
+    });
+    expect(result.sessions[0]).not.toHaveProperty('cohort');
+  });
+
+  it('tutor is scoped to the cohorts they teach', async () => {
+    (prisma.scheduledSession.findMany as any).mockResolvedValue([]);
+
+    const { listMySessions } = await import('../../src/services/session.service.js');
+    await listMySessions(TUTOR_ID, 'TUTOR');
+
+    const arg = (prisma.scheduledSession.findMany as any).mock.calls[0][0];
+    expect(arg.where.cohort).toEqual({ tutorId: TUTOR_ID });
+    expect(prisma.cohortMembership.findMany).not.toHaveBeenCalled();
+  });
+
+  it('parent needs studentId (400) and an ACTIVE guardian relationship (403)', async () => {
+    const { listMySessions } = await import('../../src/services/session.service.js');
+
+    await expect(listMySessions(PARENT_ID, 'PARENT', {})).rejects.toMatchObject({
+      statusCode: 400,
+    });
+
+    (prisma.parentProfile.findUnique as any).mockResolvedValue({ id: 'pp-1' });
+    (prisma.parentStudentRelationship.findFirst as any).mockResolvedValue(null);
+    await expect(
+      listMySessions(PARENT_ID, 'PARENT', { studentId: STUDENT_ID }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('parent with an ACTIVE relationship sees the child’s cohorts', async () => {
+    (prisma.parentProfile.findUnique as any).mockResolvedValue({ id: 'pp-1' });
+    (prisma.parentStudentRelationship.findFirst as any).mockResolvedValue({ id: 'rel-1' });
+    (prisma.cohortMembership.findMany as any).mockResolvedValue([{ cohortId: COHORT_ID }]);
+    (prisma.scheduledSession.findMany as any).mockResolvedValue([]);
+
+    const { listMySessions } = await import('../../src/services/session.service.js');
+    await listMySessions(PARENT_ID, 'PARENT', { studentId: STUDENT_ID });
+
+    expect(prisma.cohortMembership.findMany).toHaveBeenCalledWith({
+      where: {
+        studentId: STUDENT_ID,
+        billingCycleAnchorDate: { not: null },
+        status: { not: 'ENDED' },
+      },
+    });
+  });
+
+  it('rejects an unknown status filter with 400', async () => {
+    (prisma.cohortMembership.findMany as any).mockResolvedValue([]);
+    const { listMySessions } = await import('../../src/services/session.service.js');
+    await expect(listMySessions(STUDENT_ID, 'STUDENT', { status: 'BOGUS' })).rejects.toMatchObject({
+      statusCode: 400,
+    });
   });
 });

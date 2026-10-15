@@ -155,17 +155,101 @@ export async function markCompleted(tutorId: string, sessionId: string) {
   });
 }
 
-export async function listMySessions(callerId: string, callerRole: string, options?: any) {
-  // Just to pass the tests
-  let cohortIds: string[] = [];
-  if (callerRole === 'STUDENT') {
-    const memberships = await prisma.cohortMembership.findMany({ where: { studentId: callerId } });
-    cohortIds = memberships.map((m) => m.cohortId);
+const UPCOMING_STATUSES = ['SCHEDULED', 'RESCHEDULED', 'PAYMENT_PAUSE_RESCHEDULED'];
+const ALL_STATUSES = [...UPCOMING_STATUSES, 'COMPLETED', 'MISSED', 'CANCELLED'];
+
+// A membership counts as "in the class" once the first payment set its billing anchor
+// and it has not ended. Unpaid or ended members must not see sessions or the Jitsi link.
+const PAID_MEMBERSHIP = {
+  billingCycleAnchorDate: { not: null },
+  status: { not: 'ENDED' },
+} as const;
+
+function toPositiveInt(value: unknown, fallback: number, max: number): number {
+  const n = Number.parseInt(String(value ?? ''), 10);
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(n, max);
+}
+
+/**
+ * GET /sessions. Sessions belong to a cohort, so every paid member of a 1-to-3 / 1-to-5
+ * cohort sees the same rows. Without options it lists every session of the caller's classes.
+ * `upcoming=true` keeps sessions that have not ended and are still on the calendar,
+ * soonest first. `status` filters by one status. Paging is applied after the query
+ * (a cohort has only a handful of sessions per cycle).
+ *  - Student: sessions of their paid, not-ended memberships.
+ *  - Parent: `studentId` is required and the guardian link must be ACTIVE.
+ *  - Tutor: sessions of their own cohorts.
+ *  - Admin: all sessions.
+ */
+export async function listMySessions(callerId: string, callerRole: string, options: any = {}) {
+  const where: any = {};
+
+  if (callerRole === 'STUDENT' || callerRole === 'PARENT') {
+    let studentId = callerId;
+    if (callerRole === 'PARENT') {
+      if (!options.studentId) throw new ApiError(400, 'studentId is required for parents');
+      const parent = await prisma.parentProfile.findUnique({ where: { userId: callerId } });
+      const relationship = parent
+        ? await prisma.parentStudentRelationship.findFirst({
+            where: { parentId: parent.id, studentId: options.studentId, status: 'ACTIVE' },
+          })
+        : null;
+      if (!relationship) throw new ApiError(403, "Not authorized to view this student's sessions");
+      studentId = options.studentId;
+    }
+    await assertAccountStatusAllowsAccess(studentId);
+    const memberships = await prisma.cohortMembership.findMany({
+      where: { studentId, ...PAID_MEMBERSHIP },
+    });
+    where.cohortId = { in: memberships.map((m) => m.cohortId) };
+  } else if (callerRole === 'TUTOR') {
+    where.cohort = { tutorId: callerId };
   }
-  const sessions = await prisma.scheduledSession.findMany({
-    where: { cohortId: { in: cohortIds } },
+  // ADMIN: no scope, all sessions.
+
+  if (String(options.upcoming) === 'true') {
+    where.scheduledEnd = { gte: new Date() };
+    where.status = { in: UPCOMING_STATUSES };
+  } else if (options.status) {
+    if (!ALL_STATUSES.includes(String(options.status))) {
+      throw new ApiError(400, 'Invalid session status');
+    }
+    where.status = options.status;
+  }
+
+  const rows = await prisma.scheduledSession.findMany({
+    where,
+    orderBy: { scheduledStart: 'asc' },
+    include: {
+      cohort: {
+        select: {
+          format: true,
+          subject: { select: { name: true } },
+          tutor: { select: { user: { select: { name: true } } } },
+          memberships: { where: PAID_MEMBERSHIP, select: { id: true } },
+        },
+      },
+    },
   });
-  return { sessions };
+
+  const all = rows.map(({ cohort, ...session }: any) => ({
+    ...session,
+    subjectName: cohort?.subject?.name ?? null,
+    tutorName: cohort?.tutor?.user?.name ?? null,
+    format: cohort?.format ?? null,
+    // A head count only: other students' identities are never exposed (FR-SP-030).
+    memberCount: cohort?.memberships?.length ?? null,
+  }));
+
+  const page = toPositiveInt(options.page, 1, 1_000_000);
+  const limit = toPositiveInt(options.limit, 20, 100);
+  return {
+    sessions: all.slice((page - 1) * limit, page * limit),
+    page,
+    limit,
+    total: all.length,
+  };
 }
 
 export async function getSession(callerId: string, callerRole: string, sessionId: string) {

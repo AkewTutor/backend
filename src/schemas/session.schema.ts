@@ -1,9 +1,12 @@
-// STUB: auto-generated placeholder to satisfy TypeScript module resolution.
-// TODO: implement real logic.
 import { z } from 'zod';
 
 export const provideJitsiLinkSchema = z.object({
   body: z.object({
-    jitsiLinkUrl: z.string().url(),
+    // Only web links: the URL is rendered as a clickable link for students, so
+    // schemes such as javascript: must never be accepted.
+    jitsiLinkUrl: z
+      .string()
+      .url()
+      .refine((value) => /^https?:\/\//i.test(value), 'Link must start with http:// or https://'),
   }),
 });
