@@ -370,14 +370,14 @@ async function applyConsequences(s: LoadedSession, o: Extract<Outcome, { kind: '
           when +
           ' was missed by the tutor. A free make-up class was added.' +
           dispute,
-        '/student/upcoming-classes',
+        '/student/upcoming-classes?attendance=' + s.id,
       );
       await notify(
         [tutorUser],
         'CLASS_CANCELLED',
         'Class recorded as missed',
         'The class on ' + when + ' was recorded as a tutor miss.' + dispute,
-        '/tutor/classes',
+        '/tutor/conduct-class/' + s.id,
       );
     } else if (o.fault === 'STUDENT') {
       await notify(
@@ -388,14 +388,14 @@ async function applyConsequences(s: LoadedSession, o: Extract<Outcome, { kind: '
           when +
           ' was recorded as missed by the student. It counts as a delivered class, with no make-up.' +
           dispute,
-        '/student/upcoming-classes',
+        '/student/upcoming-classes?attendance=' + s.id,
       );
       await notify(
         [tutorUser],
         'CLASS_CANCELLED',
         'Student absent',
         'The class on ' + when + ' was recorded as a student absence. You are paid the full share.',
-        '/tutor/classes',
+        '/tutor/conduct-class/' + s.id,
       );
     }
   } catch (error) {
