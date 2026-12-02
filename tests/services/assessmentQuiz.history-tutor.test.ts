@@ -5,7 +5,10 @@ vi.mock('../../src/config/db.js', () => ({
 }));
 
 import { prisma } from '../../src/config/db.js';
-import { getAssessmentHistory } from '../../src/services/assessmentQuiz.service.js';
+import {
+  getAssessmentHistory,
+  getAssessmentHistoryPage,
+} from '../../src/services/assessmentQuiz.service.js';
 
 const db = prisma as any;
 
@@ -76,5 +79,42 @@ describe('getAssessmentHistory search by tutor', () => {
     db.assessmentAttempt.findMany.mockResolvedValue([]);
     await getAssessmentHistory('admin-1', 'ADMIN', {});
     expect(db.assessmentAttempt.findMany.mock.calls[0][0].where.OR).toBeUndefined();
+  });
+});
+
+function person(id: string, email: string) {
+  return { cohortMembership: { studentId: id, student: { user: { name: null, email } } } };
+}
+const three = () => [person('c', 'c@x.test'), person('a', 'a@x.test'), person('b', 'b@x.test')];
+
+describe('getAssessmentHistoryPage', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('pages students A-Z and loads only that page of students', async () => {
+    db.assessmentAttempt.findMany.mockResolvedValueOnce(three()).mockResolvedValueOnce([]);
+    const res = await getAssessmentHistoryPage('admin-1', 'ADMIN', { page: 1, pageSize: 2 });
+    expect(res).toMatchObject({ page: 1, pageSize: 2, totalStudents: 3, history: [] });
+    expect(db.assessmentAttempt.findMany.mock.calls[0][0].distinct).toEqual(['cohortMembershipId']);
+    const second = db.assessmentAttempt.findMany.mock.calls[1][0].where;
+    expect(second.AND[1].cohortMembership.studentId.in).toEqual(['a', 'b']);
+    expect(db.assessmentAttempt.findMany.mock.calls[1][0].take).toBeUndefined();
+  });
+
+  it('returns the remaining students on page 2', async () => {
+    db.assessmentAttempt.findMany.mockResolvedValueOnce(three()).mockResolvedValueOnce([]);
+    await getAssessmentHistoryPage('admin-1', 'ADMIN', { page: 2, pageSize: 2 });
+    const second = db.assessmentAttempt.findMany.mock.calls[1][0].where;
+    expect(second.AND[1].cohortMembership.studentId.in).toEqual(['c']);
+  });
+
+  it('skips the second query when nobody has attempts and defaults to page 1 of 20', async () => {
+    db.assessmentAttempt.findMany.mockResolvedValueOnce([]);
+    const res = await getAssessmentHistoryPage('admin-1', 'ADMIN', {});
+    expect(res).toEqual({ history: [], page: 1, pageSize: 20, totalStudents: 0 });
+    expect(db.assessmentAttempt.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects TUTOR with 403', async () => {
+    await expect(getAssessmentHistoryPage('t1', 'TUTOR', {})).rejects.toThrow('Not authorized');
   });
 });
