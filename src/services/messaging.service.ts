@@ -70,6 +70,7 @@ export async function listMessages(
   const [messages, total] = await Promise.all([
     prisma.message.findMany({
       where: { threadId: thread.id },
+      include: { sender: { select: { name: true, role: true } } },
       orderBy: { createdAt: 'asc' }, // The test says "chronological history", usually means asc or desc depending on convention. Wait, test says "chronological" which is ascending.
       skip,
       take: limit,
@@ -77,7 +78,12 @@ export async function listMessages(
     prisma.message.count({ where: { threadId: thread.id } }),
   ]);
 
-  return { messages, page, limit, total };
+  const withSender = (messages as any[]).map(({ sender, ...m }) => ({
+    ...m,
+    senderName: sender?.name ?? undefined,
+    senderRole: sender?.role ?? undefined,
+  }));
+  return { messages: withSender, page, limit, total };
 }
 
 export async function sendMessage(
