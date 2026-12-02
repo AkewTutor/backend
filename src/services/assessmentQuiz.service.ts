@@ -262,17 +262,16 @@ export async function submitAttempt(studentId: string, quizId: string, answers: 
 
 // ADMIN: every student (optional search). PARENT: only linked ACTIVE children.
 // Includes reset attempts and attempts on deleted quizzes (history is never lost).
-export async function getAssessmentHistory(
-  callerId: string,
-  role: string,
-  filters: { q?: string; studentId?: string },
-) {
+type HistoryFilters = { q?: string; studentId?: string };
+
+function historyWhere(callerId: string, role: string, filters: HistoryFilters): any {
   if (role !== 'ADMIN' && role !== 'PARENT') throw new ApiError(403, 'Not authorized');
 
   const studentWhere: any = {};
   if (role === 'PARENT') {
     studentWhere.guardianRelationships = { some: { parentId: callerId, status: 'ACTIVE' } };
   }
+
   const userMatch = (q: string, withPhone: boolean) => ({
     OR: [
       { email: { contains: q, mode: 'insensitive' as const } },
@@ -281,23 +280,27 @@ export async function getAssessmentHistory(
     ],
   });
 
-  const attempts = await prisma.assessmentAttempt.findMany({
-    where: {
-      cohortMembership: {
-        ...(filters.studentId ? { studentId: filters.studentId } : {}),
-        student: studentWhere,
-      },
-      ...(filters.q
-        ? {
-            OR: [
-              { cohortMembership: { student: { user: userMatch(filters.q, true) } } },
-              { quiz: { cohort: { tutor: { user: userMatch(filters.q, false) } } } },
-            ],
-          }
-        : {}),
+  return {
+    cohortMembership: {
+      ...(filters.studentId ? { studentId: filters.studentId } : {}),
+      student: studentWhere,
     },
+    ...(filters.q
+      ? {
+          OR: [
+            { cohortMembership: { student: { user: userMatch(filters.q, true) } } },
+            { quiz: { cohort: { tutor: { user: userMatch(filters.q, false) } } } },
+          ],
+        }
+      : {}),
+  };
+}
+
+async function loadHistoryRows(where: any, take?: number) {
+  const attempts = await prisma.assessmentAttempt.findMany({
+    where,
     orderBy: { submittedAt: 'desc' },
-    take: 200,
+    ...(take ? { take } : {}),
     include: {
       quiz: { include: { cohort: { include: { tutor: { include: { user: true } } } } } },
       cohortMembership: { include: { student: { include: { user: true } } } },
@@ -321,4 +324,47 @@ export async function getAssessmentHistory(
     submittedAt: a.submittedAt,
     supersededAt: a.supersededAt,
   }));
+}
+
+export async function getAssessmentHistory(
+  callerId: string,
+  role: string,
+  filters: HistoryFilters,
+) {
+  return loadHistoryRows(historyWhere(callerId, role, filters), 200);
+}
+
+// Pages by STUDENT (the UI groups attempts per student): A-Z by display name, then loads every
+// attempt for the students on the requested page.
+export async function getAssessmentHistoryPage(
+  callerId: string,
+  role: string,
+  filters: HistoryFilters & { page?: number; pageSize?: number },
+) {
+  const base = historyWhere(callerId, role, filters);
+  const pageSize = Math.min(Math.max(filters.pageSize ?? 20, 1), 50);
+  const page = Math.max(filters.page ?? 1, 1);
+
+  const people = await prisma.assessmentAttempt.findMany({
+    where: base,
+    distinct: ['cohortMembershipId'],
+    select: {
+      cohortMembership: { select: { studentId: true, student: { include: { user: true } } } },
+    },
+  });
+
+  const byStudent = new Map<string, { id: string; name: string }>();
+  for (const p of people) {
+    const id = p.cohortMembership.studentId;
+    if (!byStudent.has(id))
+      byStudent.set(id, { id, name: studentName(p.cohortMembership.student) });
+  }
+  const sorted = [...byStudent.values()].sort((x, y) => x.name.localeCompare(y.name));
+  const ids = sorted.slice((page - 1) * pageSize, page * pageSize).map((x) => x.id);
+
+  const history = ids.length
+    ? await loadHistoryRows({ AND: [base, { cohortMembership: { studentId: { in: ids } } }] })
+    : [];
+
+  return { history, page, pageSize, totalStudents: sorted.length };
 }
