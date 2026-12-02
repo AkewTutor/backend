@@ -57,3 +57,24 @@ describe('getAssessmentHistory tutor info', () => {
     expect(rows[0].tutorName).toBe('t3@test.local');
   });
 });
+
+describe('getAssessmentHistory search by tutor', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('matches the student or the cohort tutor name and email', async () => {
+    db.assessmentAttempt.findMany.mockResolvedValue([]);
+    await getAssessmentHistory('admin-1', 'ADMIN', { q: 't3' });
+    const where = db.assessmentAttempt.findMany.mock.calls[0][0].where;
+    expect(where.OR).toHaveLength(2);
+    expect(where.OR[1].quiz.cohort.tutor.user.OR).toEqual([
+      { email: { contains: 't3', mode: 'insensitive' } },
+      { name: { contains: 't3', mode: 'insensitive' } },
+    ]);
+  });
+
+  it('adds no search filter when q is empty', async () => {
+    db.assessmentAttempt.findMany.mockResolvedValue([]);
+    await getAssessmentHistory('admin-1', 'ADMIN', {});
+    expect(db.assessmentAttempt.findMany.mock.calls[0][0].where.OR).toBeUndefined();
+  });
+});
