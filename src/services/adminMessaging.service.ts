@@ -11,6 +11,7 @@ export async function viewThreadForDispute(threadId: string, page: number, limit
   const [messages, total] = await Promise.all([
     prisma.message.findMany({
       where: { threadId },
+      include: { sender: { select: { name: true, role: true } } },
       orderBy: { createdAt: 'asc' },
       skip,
       take: limit,
@@ -18,7 +19,12 @@ export async function viewThreadForDispute(threadId: string, page: number, limit
     prisma.message.count({ where: { threadId } }),
   ]);
 
-  return { ...thread, messages, page, limit, total };
+  const withSender = (messages as any[]).map(({ sender, ...m }) => ({
+    ...m,
+    senderName: sender?.name ?? undefined,
+    senderRole: sender?.role ?? undefined,
+  }));
+  return { ...thread, messages: withSender, page, limit, total };
 }
 
 export async function closeThread(threadId: string, adminId: string, reason: string) {
