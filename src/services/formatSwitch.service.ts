@@ -67,6 +67,11 @@ export async function requestSwitch(
     toFormat,
   });
 
+  await prisma.formatSwitchRequest.updateMany({
+    where: { fromMembershipId: membership.id },
+    data: { refundId, newMatchRequestId: mr.id },
+  });
+
   return {
     oldMembershipStatus: 'ENDED',
     newMatchRequestId: mr.id,

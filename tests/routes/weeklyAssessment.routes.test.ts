@@ -9,6 +9,7 @@ import request from 'supertest';
 
 vi.mock('../../src/utils/profileIds.js', () => ({
   resolveCallerProfileId: async (u: { id: string }) => u.id,
+  resolveGamificationCallerId: async (u: { id: string }) => u.id,
 }));
 
 vi.mock('../../src/services/weeklyAssessment.service.js', () => ({

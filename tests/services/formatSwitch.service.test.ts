@@ -29,6 +29,7 @@ vi.mock('../../src/config/db.js', () => ({
     },
     formatSwitchRequest: {
       create: vi.fn(),
+      updateMany: vi.fn(),
     },
   },
 }));
@@ -276,5 +277,41 @@ describe('requestSwitch', () => {
     await requestSwitch(studentId, 'STUDENT', undefined, 'ONE_TO_THREE');
 
     expect(refundService.createPendingRefund).toHaveBeenCalledWith(paymentId, 'FORMAT_SWITCH');
+  });
+});
+
+describe('requestSwitch links', () => {
+  beforeEach(() => resetAllMocks());
+
+  it('stores refundId and newMatchRequestId on the switch request', async () => {
+    (prisma.cohortMembership.findFirst as any).mockResolvedValue(activeMembership());
+    (prisma.payment.findFirst as any).mockResolvedValue({ id: paymentId });
+    (refundService.calculateProration as any).mockResolvedValue({
+      sessionsRemaining: 6,
+      totalSessionsBilled: 8,
+      amount: '300.00',
+    });
+    (refundService.createPendingRefund as any).mockResolvedValue({ id: 'refund-9' });
+    (matchingService.createMatchRequestForFormat as any).mockResolvedValue({ id: 'mr-9' });
+
+    await requestSwitch(studentId, 'STUDENT', undefined, 'ONE_TO_THREE');
+
+    expect(prisma.formatSwitchRequest.updateMany).toHaveBeenCalledWith({
+      where: { fromMembershipId: membershipId },
+      data: { refundId: 'refund-9', newMatchRequestId: 'mr-9' },
+    });
+  });
+
+  it('stores a null refundId when nothing is left to refund', async () => {
+    (prisma.cohortMembership.findFirst as any).mockResolvedValue(activeMembership());
+    (prisma.payment.findFirst as any).mockResolvedValue({ id: paymentId });
+    (matchingService.createMatchRequestForFormat as any).mockResolvedValue({ id: 'mr-8' });
+
+    await requestSwitch(studentId, 'STUDENT', undefined, 'ONE_TO_THREE');
+
+    expect(prisma.formatSwitchRequest.updateMany).toHaveBeenCalledWith({
+      where: { fromMembershipId: membershipId },
+      data: { refundId: null, newMatchRequestId: 'mr-8' },
+    });
   });
 });
