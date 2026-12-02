@@ -35,6 +35,9 @@ vi.mock('../../src/config/db.js', () => ({
     scheduledSession: { findUnique: vi.fn() },
     cohort: { findUnique: vi.fn() },
     payment: { findUnique: vi.fn() },
+    cohortMembership: { findUnique: vi.fn() },
+    parentProfile: { findUnique: vi.fn() },
+    parentStudentRelationship: { findFirst: vi.fn() },
     messageThread: { findFirst: vi.fn() },
     user: { findFirst: vi.fn() },
   },
@@ -78,6 +81,39 @@ function resetMocks() {
 
 describe('createComplaint', () => {
   beforeEach(resetMocks);
+
+  it('allows a parent to link a payment for an actively linked student only', async () => {
+    const membership = { studentId: 'student-profile-1', student: { userId: 'student-1' } };
+    vi.mocked(prisma.payment.findUnique).mockResolvedValue({
+      cohortMembershipId: 'membership-1',
+      cohortMembership: membership,
+    } as never);
+    vi.mocked(prisma.cohortMembership.findUnique).mockResolvedValue(membership as never);
+    vi.mocked(prisma.parentProfile.findUnique).mockResolvedValue({
+      id: 'parent-profile-1',
+    } as never);
+    vi.mocked(prisma.parentStudentRelationship.findFirst)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'active-relationship' } as never);
+    const input = {
+      category: 'PAYMENT_ISSUE' as const,
+      description: 'I have a question about this payment.',
+      relatedPaymentId: 'payment-1',
+    };
+    await expect(createComplaint(REPORTER_ID, 'PARENT', input)).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    expect(prisma.complaintReport.create).not.toHaveBeenCalled();
+
+    vi.mocked(prisma.complaintReport.create).mockResolvedValue({ id: 'complaint-1' } as never);
+    await createComplaint(REPORTER_ID, 'PARENT', input);
+    expect(prisma.parentStudentRelationship.findFirst).toHaveBeenCalledWith({
+      where: { parentId: 'parent-profile-1', studentId: 'student-profile-1', status: 'ACTIVE' },
+    });
+    expect(prisma.complaintReport.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ reporterId: REPORTER_ID, relatedPaymentId: 'payment-1' }),
+    });
+  });
 
   it("files a complaint referencing the caller's own session", async () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({

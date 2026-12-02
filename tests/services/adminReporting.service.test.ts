@@ -50,6 +50,7 @@ function resetMocks() {
   (prisma.payout.count as any).mockResolvedValue(0);
   (prisma.payment.count as any).mockResolvedValue(0);
   (prisma.refund.count as any).mockResolvedValue(0);
+  vi.mocked(prisma.tutorProfile.count).mockResolvedValue(0);
   (prisma.tutorBadge.count as any).mockResolvedValue(0);
   (prisma.cohortMembership.groupBy as any).mockResolvedValue([]);
   (prisma.complaintReport.findMany as any).mockResolvedValue([]);
@@ -97,7 +98,9 @@ describe('aggregatePlatformHealth', () => {
 
     const cohortArg = (prisma.cohort.count as any).mock.calls[0]?.[0];
     const sessionArg = (prisma.scheduledSession.count as any).mock.calls[0]?.[0];
-    expect(JSON.stringify(cohortArg)).toMatch(/adminOverdueNotifiedAt|isOverdue/);
+    expect(cohortArg).toEqual({
+      where: { status: 'PENDING_ADMIN_APPROVAL', adminOverdueNotifiedAt: { not: null } },
+    });
     expect(JSON.stringify(sessionArg)).toContain('ESCALATED');
   });
 });
@@ -151,6 +154,56 @@ describe('getActivityHistory', () => {
     expect(paymentArg.where).toBeTruthy();
     expect(outOfRange.getTime()).toBeLessThan(inRange.getTime());
   });
+
+  it('filters the event source and uses a 365-day cutoff for last year', async () => {
+    vi.mocked(prisma.payment.count).mockResolvedValue(1);
+    const before = Date.now();
+    const result = await getActivityHistory(1, 20, '1y', 'PAYMENT');
+
+    expect(prisma.cohort.findMany).not.toHaveBeenCalled();
+    expect(prisma.payment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { createdAt: { gte: expect.any(Date) } },
+      }),
+    );
+    const cutoff = (
+      vi.mocked(prisma.payment.findMany).mock.calls[0]?.[0]?.where?.createdAt as { gte: Date }
+    ).gte;
+    expect(before - cutoff.getTime()).toBeGreaterThanOrEqual(364 * 86_400_000);
+    expect(Date.now() - cutoff.getTime()).toBeLessThan(366 * 86_400_000);
+    expect(result.total).toBe(1);
+  });
+
+  it('takes a single globally ordered page and reports the full matching count', async () => {
+    const newest = new Date('2026-11-03T00:00:00Z');
+    const middle = new Date('2026-11-02T00:00:00Z');
+    const oldest = new Date('2026-11-01T00:00:00Z');
+    vi.mocked(prisma.cohort.findMany).mockResolvedValue([{ id: 'c1', createdAt: middle }] as never);
+    vi.mocked(prisma.payment.findMany).mockResolvedValue([
+      { id: 'p1', createdAt: newest },
+      { id: 'p2', createdAt: oldest },
+    ] as never);
+    vi.mocked(prisma.cohort.count).mockResolvedValue(8);
+    vi.mocked(prisma.payment.count).mockResolvedValue(5);
+
+    const result = await getActivityHistory(2, 1, 'all');
+    expect(result).toEqual({
+      page: 2,
+      limit: 1,
+      total: 13,
+      events: [
+        {
+          id: 'BOOKING:c1',
+          eventType: 'BOOKING',
+          relatedEntityType: 'Cohort',
+          relatedEntityId: 'c1',
+          occurredAt: middle,
+          summary: 'Booking created',
+        },
+      ],
+    });
+    expect(prisma.payment.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 2 }));
+  });
 });
 
 describe('getTutorPerformanceHistory', () => {
@@ -161,11 +214,13 @@ describe('getTutorPerformanceHistory', () => {
       {
         id: 'tutor-1',
         userId: 'user-tutor-1',
+        user: { name: 'Tutor One', email: 't1@test.local' },
         verificationStatus: 'VERIFIED',
         createdAt: new Date('2026-01-10'),
       },
     ]);
     (prisma.scheduledSession.count as any).mockResolvedValue(210);
+    vi.mocked(prisma.cohort.count).mockResolvedValue(3);
     (prisma.sessionMiss.count as any).mockResolvedValue(2);
     (prisma.cohortMembership.groupBy as any).mockResolvedValue(
       Array.from({ length: 14 }, (_, i) => ({ studentId: `s-${i}` })),
@@ -177,22 +232,44 @@ describe('getTutorPerformanceHistory', () => {
 
     expect(result.tutors[0]).toMatchObject({
       tutorId: 'tutor-1',
+      fullName: 'Tutor One',
       verificationStatus: 'VERIFIED',
       uniqueStudentsTaught: 14,
       completedSessionCount: 210,
+      activeCohortCount: 3,
       tutorCausedMissCount: 2,
       badgeCount: 5,
       complaintCount: 1,
     });
+    expect(prisma.sessionMiss.count).toHaveBeenCalledWith({
+      where: { causedBy: 'TUTOR', session: { cohort: { tutorId: 'tutor-1' } } },
+    });
+    expect(prisma.complaintReport.count).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { cohort: { tutorId: 'tutor-1' } },
+          { relatedCohortId: null, session: { cohort: { tutorId: 'tutor-1' } } },
+        ],
+      },
+    });
   });
 
   it('supports filtering/sorting per the given params', async () => {
-    (prisma.tutorProfile.findMany as any).mockResolvedValue([]);
+    const profiles = [
+      { id: 'low', verificationStatus: 'PENDING' },
+      { id: 'high', verificationStatus: 'PENDING' },
+    ];
+    vi.mocked(prisma.tutorProfile.findMany).mockResolvedValue(profiles as never);
+    vi.mocked(prisma.tutorBadge.count).mockImplementation(async (args) =>
+      args?.where?.tutorId === 'high' ? 2 : 0,
+    );
 
-    await getTutorPerformanceHistory(undefined, 1, 20, 'badgeCount', 'PENDING');
+    const result = await getTutorPerformanceHistory(undefined, 1, 1, 'badgeCount', 'PENDING');
 
     const arg = (prisma.tutorProfile.findMany as any).mock.calls[0][0];
     expect(JSON.stringify(arg)).toContain('PENDING');
+    expect(result.total).toBe(2);
+    expect(result.tutors.map(({ tutorId }) => tutorId)).toEqual(['high']);
   });
 
   it('defaults to VERIFIED-only when verificationStatus is omitted', async () => {

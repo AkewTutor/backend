@@ -1,10 +1,11 @@
 import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { dispatchNotification } from './notification.service.js';
+import { assertCanAccessMembership } from './membershipAccess.service.js';
 
 export async function createComplaint(
   reporterId: string,
-  reporterRole: 'STUDENT' | 'TUTOR' | 'ADMIN',
+  reporterRole: 'STUDENT' | 'PARENT' | 'TUTOR' | 'ADMIN',
   data: {
     category: 'SESSION_ISSUE' | 'TUTOR_CONDUCT' | 'PAYMENT_ISSUE' | 'MESSAGE_ISSUE' | 'OTHER';
     description: string;
@@ -62,7 +63,9 @@ export async function createComplaint(
       where: { cohortId: cohort.id },
     });
     if (thread) relatedThreadId = thread.id;
-  } else if (data.relatedPaymentId) {
+  }
+
+  if (data.relatedPaymentId) {
     const payment = await prisma.payment.findUnique({
       where: { id: data.relatedPaymentId },
       include: { cohortMembership: { include: { student: true } } },
@@ -72,7 +75,9 @@ export async function createComplaint(
     const ownsPayment =
       payment.cohortMembership.studentId === reporterId ||
       (payment.cohortMembership as any).student?.userId === reporterId;
-    if (!ownsPayment && reporterRole !== 'ADMIN') {
+    if (reporterRole === 'PARENT') {
+      await assertCanAccessMembership(reporterId, reporterRole, payment.cohortMembershipId);
+    } else if (!ownsPayment && reporterRole !== 'ADMIN') {
       throw new ApiError(
         403,
         'You can only file a complaint about your own sessions, payments, or cohorts',

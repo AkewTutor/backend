@@ -1,3 +1,4 @@
+import type { TutorVerificationStatus } from '@prisma/client';
 import { prisma } from '../config/db.js';
 
 export async function aggregatePlatformHealth() {
@@ -8,7 +9,9 @@ export async function aggregatePlatformHealth() {
     pendingPayoutBatches,
   ] = await Promise.all([
     prisma.complaintReport.count({ where: { status: 'OPEN' } }),
-    prisma.cohort.count({ where: { adminOverdueNotifiedAt: { not: null } } }),
+    prisma.cohort.count({
+      where: { status: 'PENDING_ADMIN_APPROVAL', adminOverdueNotifiedAt: { not: null } },
+    }),
     prisma.scheduledSession.count({ where: { recordingStatus: 'ESCALATED' } }),
     prisma.payout.count({ where: { status: 'PENDING' } }),
   ]);
@@ -22,112 +25,180 @@ export async function aggregatePlatformHealth() {
   };
 }
 
+const ACTIVITY_DAYS: Record<string, number> = { '7d': 7, '30d': 30, '90d': 90, '1y': 365 };
+
 export async function getActivityHistory(
   page: number | string = 1,
   limit: number | string = 20,
   dateRange: string = '30d',
+  eventType?: string,
 ) {
-  const days = parseInt(dateRange.replace('d', ''));
-  const since = new Date();
-  since.setDate(since.getDate() - days);
+  const parsedPage = Number(page);
+  const parsedLimit = Number(limit);
+  const offset = (parsedPage - 1) * parsedLimit;
+  // Each source can contribute at most this many events to the merged prefix.
+  const take = offset + parsedLimit;
+  const days = ACTIVITY_DAYS[dateRange] ?? ACTIVITY_DAYS['30d'];
+  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  const dateFilter = dateRange === 'all' ? {} : { gte: cutoff };
+  const createdAt = { createdAt: dateFilter };
+  const verifiedAt = { verifiedAt: { ...dateFilter, not: null } };
+  const recentRows = {
+    take,
+    select: { id: true, createdAt: true },
+    orderBy: [{ createdAt: 'desc' as const }, { id: 'asc' as const }],
+  };
+  const sources = [
+    {
+      type: 'BOOKING',
+      entity: 'Cohort',
+      summary: 'Booking created',
+      rows: () => prisma.cohort.findMany({ where: createdAt, ...recentRows }),
+      count: () => prisma.cohort.count({ where: createdAt }),
+    },
+    {
+      type: 'PAYMENT',
+      entity: 'Payment',
+      summary: 'Payment recorded',
+      rows: () => prisma.payment.findMany({ where: createdAt, ...recentRows }),
+      count: () => prisma.payment.count({ where: createdAt }),
+    },
+    {
+      type: 'DISPUTE',
+      entity: 'ComplaintReport',
+      summary: 'Complaint filed',
+      rows: () => prisma.complaintReport.findMany({ where: createdAt, ...recentRows }),
+      count: () => prisma.complaintReport.count({ where: createdAt }),
+    },
+    {
+      type: 'TUTOR_VERIFICATION',
+      entity: 'TutorProfile',
+      summary: 'Tutor verified',
+      rows: async () =>
+        (
+          await prisma.tutorProfile.findMany({
+            where: verifiedAt,
+            take,
+            select: { id: true, verifiedAt: true },
+            orderBy: [{ verifiedAt: 'desc' }, { id: 'asc' }],
+          })
+        ).flatMap(({ id, verifiedAt }) => (verifiedAt ? [{ id, createdAt: verifiedAt }] : [])),
+      count: () => prisma.tutorProfile.count({ where: verifiedAt }),
+    },
+    {
+      type: 'REFUND',
+      entity: 'Refund',
+      summary: 'Refund recorded',
+      rows: () => prisma.refund.findMany({ where: createdAt, ...recentRows }),
+      count: () => prisma.refund.count({ where: createdAt }),
+    },
+    {
+      type: 'PAYOUT',
+      entity: 'Payout',
+      summary: 'Payout created',
+      rows: () => prisma.payout.findMany({ where: createdAt, ...recentRows }),
+      count: () => prisma.payout.count({ where: createdAt }),
+    },
+  ];
 
-  const parsedPage = typeof page === 'string' ? parseInt(page) : page;
-  const parsedLimit = typeof limit === 'string' ? parseInt(limit) : limit;
-  const skip = (parsedPage - 1) * parsedLimit;
-
-  const [cohorts, payments, complaints, tutorProfiles, refunds, payouts] = await Promise.all([
-    prisma.cohort.findMany({ where: { createdAt: { gte: since } }, skip, take: parsedLimit }),
-    prisma.payment.findMany({ where: { createdAt: { gte: since } }, skip, take: parsedLimit }),
-    prisma.complaintReport.findMany({
-      where: { createdAt: { gte: since } },
-      skip,
-      take: parsedLimit,
-    }),
-    prisma.tutorProfile.findMany({
-      where: { verifiedAt: { gte: since } },
-      skip,
-      take: parsedLimit,
-    }),
-    prisma.refund.findMany({ where: { createdAt: { gte: since } }, skip, take: parsedLimit }),
-    prisma.payout.findMany({ where: { createdAt: { gte: since } }, skip, take: parsedLimit }),
-  ]);
-
-  const events: any[] = [];
-  cohorts.forEach((c) => events.push({ eventType: 'BOOKING', date: c.createdAt, data: c }));
-  payments.forEach((c) => events.push({ eventType: 'PAYMENT', date: c.createdAt, data: c }));
-  complaints.forEach((c) => events.push({ eventType: 'DISPUTE', date: c.createdAt, data: c }));
-  tutorProfiles.forEach((c) =>
-    events.push({ eventType: 'TUTOR_VERIFICATION', date: c.verifiedAt, data: c }),
+  const results = await Promise.all(
+    sources
+      .filter((source) => !eventType || source.type === eventType)
+      .map(async (source) => {
+        const [rows, total] = await Promise.all([source.rows(), source.count()]);
+        const events = rows.map((row) => ({
+          id: `${source.type}:${row.id}`,
+          eventType: source.type,
+          summary: source.summary,
+          relatedEntityType: source.entity,
+          relatedEntityId: row.id,
+          occurredAt: row.createdAt,
+        }));
+        return { events, total };
+      }),
   );
-  refunds.forEach((c) => events.push({ eventType: 'REFUND', date: c.createdAt, data: c }));
-  payouts.forEach((c) => events.push({ eventType: 'PAYOUT', date: c.createdAt, data: c }));
-
-  events.sort((a, b) => b.date.getTime() - a.date.getTime());
+  const events = results.flatMap((result) => result.events);
+  events.sort(
+    (a, b) => b.occurredAt.getTime() - a.occurredAt.getTime() || a.id.localeCompare(b.id),
+  );
 
   return {
-    events: events.slice(0, parsedLimit),
+    events: events.slice(offset, take),
     page: parsedPage,
     limit: parsedLimit,
-    total: events.length,
+    total: results.reduce((sum, result) => sum + result.total, 0),
   };
 }
+
+type TutorSort = 'uniqueStudentsTaught' | 'badgeCount' | 'complaintCount';
 
 export async function getTutorPerformanceHistory(
   tutorId?: string,
   page: number | string = 1,
   limit: number | string = 20,
-  sortField?: string,
-  verificationStatus: string = 'VERIFIED',
+  sortField: TutorSort = 'uniqueStudentsTaught',
+  verificationStatus: TutorVerificationStatus = 'VERIFIED',
 ) {
-  const parsedPage = typeof page === 'string' ? parseInt(page) : page;
-  const parsedLimit = typeof limit === 'string' ? parseInt(limit) : limit;
+  const parsedPage = Number(page);
+  const parsedLimit = Number(limit);
   const skip = (parsedPage - 1) * parsedLimit;
-
-  const where: any = {};
-  if (tutorId) where.id = tutorId;
-  else where.verificationStatus = verificationStatus;
-
-  const orderBy = sortField ? { [sortField]: 'desc' } : undefined;
-
   const profiles = await prisma.tutorProfile.findMany({
-    where,
-    skip,
-    take: parsedLimit,
-    orderBy,
+    where: tutorId ? { id: tutorId } : { verificationStatus },
+    select: {
+      id: true,
+      verificationStatus: true,
+      createdAt: true,
+      user: { select: { name: true, email: true } },
+    },
   });
 
   const tutors = await Promise.all(
-    profiles.map(async (p) => {
-      const completedSessionCount = await prisma.scheduledSession.count({
-        where: { cohort: { tutorId: p.id }, status: 'COMPLETED' },
-      });
-      const tutorCausedMissCount = await prisma.sessionMiss.count({
-        where: { session: { cohort: { tutorId: p.id } } },
-      });
-      const uniqueStudentsTaught = (
-        await prisma.cohortMembership.groupBy({
-          by: ['studentId'],
-          where: { cohort: { tutorId: p.id } },
-        })
-      ).length;
-      const badgeCount = await prisma.tutorBadge.count({
-        where: { tutorId: p.id },
-      });
-      const complaintCount = await prisma.complaintReport.count({
-        where: { cohort: { tutorId: p.id } },
-      });
-
-      return {
-        tutorId: p.id,
-        verificationStatus: p.verificationStatus,
-        uniqueStudentsTaught,
+    profiles.map(async (profile) => {
+      const tutorId = profile.id;
+      const cohort = { tutorId };
+      const [
+        students,
+        activeCohortCount,
         completedSessionCount,
         tutorCausedMissCount,
         badgeCount,
         complaintCount,
+      ] = await Promise.all([
+        prisma.cohortMembership.groupBy({ by: ['studentId'], where: { cohort } }),
+        prisma.cohort.count({ where: { ...cohort, status: 'ACTIVE' } }),
+        prisma.scheduledSession.count({ where: { cohort, status: 'COMPLETED' } }),
+        prisma.sessionMiss.count({ where: { causedBy: 'TUTOR', session: { cohort } } }),
+        prisma.tutorBadge.count({ where: { tutorId } }),
+        prisma.complaintReport.count({
+          where: { OR: [{ cohort }, { relatedCohortId: null, session: { cohort } }] },
+        }),
+      ]);
+
+      return {
+        tutorId,
+        fullName: profile.user?.name?.trim() || profile.user?.email || 'Unnamed tutor',
+        verificationStatus: profile.verificationStatus,
+        uniqueStudentsTaught: students.length,
+        activeCohortCount,
+        completedSessionCount,
+        tutorCausedMissCount,
+        badgeCount,
+        complaintCount,
+        createdAt: profile.createdAt,
       };
     }),
   );
 
-  return { tutors, page: parsedPage, limit: parsedLimit };
+  tutors.sort(
+    (a, b) =>
+      b[sortField] - a[sortField] ||
+      a.fullName.localeCompare(b.fullName) ||
+      a.tutorId.localeCompare(b.tutorId),
+  );
+  return {
+    tutors: tutors.slice(skip, skip + parsedLimit),
+    page: parsedPage,
+    limit: parsedLimit,
+    total: tutors.length,
+  };
 }
