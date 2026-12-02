@@ -173,7 +173,9 @@ describe('getAssessmentHistory', () => {
     await getAssessmentHistory('admin-1', 'ADMIN', { q: 's6' });
     const student = db.assessmentAttempt.findMany.mock.calls[0][0].where.cohortMembership.student;
     expect(student.guardianRelationships).toBeUndefined();
-    expect(student.user.OR).toHaveLength(3);
+    expect(
+      db.assessmentAttempt.findMany.mock.calls[0][0].where.OR[0].cohortMembership.student.user.OR,
+    ).toHaveLength(3);
   });
 
   it('rejects TUTOR and STUDENT with 403', async () => {
