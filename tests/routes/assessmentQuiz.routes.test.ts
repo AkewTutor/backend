@@ -20,6 +20,7 @@ vi.mock('../../src/services/assessmentQuiz.service.js', () => ({
   getQuizzesForCohort: vi.fn(),
   submitAttempt: vi.fn(),
   getAssessmentHistory: vi.fn(),
+  getAssessmentHistoryPage: vi.fn(),
 }));
 
 vi.mock('../../src/utils/jwt.js', () => ({
@@ -64,7 +65,12 @@ describe('assessmentQuiz.routes.ts', () => {
     (quizService.resetAttempt as any).mockResolvedValue({ id: 'attempt-1' });
     (quizService.getQuizzesForCohort as any).mockResolvedValue([]);
     (quizService.submitAttempt as any).mockResolvedValue({ id: 'attempt-1', score: 1 });
-    (quizService.getAssessmentHistory as any).mockResolvedValue([]);
+    (quizService.getAssessmentHistoryPage as any).mockResolvedValue({
+      history: [],
+      page: 1,
+      pageSize: 20,
+      totalStudents: 0,
+    });
   });
 
   it('every route requires auth (401 without a token)', async () => {
@@ -210,6 +216,29 @@ describe('assessmentQuiz.routes.ts', () => {
       expect(quizService.submitAttempt).not.toHaveBeenCalled();
     });
 
+    it('history rejects pageSize above 50 and page 0', async () => {
+      const big = await request(app)
+        .get(`${BASE}/history?pageSize=51`)
+        .set('Authorization', 'Bearer admin-token');
+      const zero = await request(app)
+        .get(`${BASE}/history?page=0`)
+        .set('Authorization', 'Bearer admin-token');
+      expect(big.status).toBe(400);
+      expect(zero.status).toBe(400);
+    });
+
+    it('history forwards page and pageSize as numbers', async () => {
+      const res = await request(app)
+        .get(`${BASE}/history?page=2&pageSize=10`)
+        .set('Authorization', 'Bearer admin-token');
+      expect(res.status).toBe(200);
+      expect(quizService.getAssessmentHistoryPage).toHaveBeenCalledWith('admin-1', 'ADMIN', {
+        q: undefined,
+        studentId: undefined,
+        page: 2,
+        pageSize: 10,
+      });
+    });
     it('history rejects a non-uuid studentId', async () => {
       const res = await request(app)
         .get(`${BASE}/history?studentId=nope`)
@@ -287,11 +316,11 @@ describe('assessmentQuiz.routes.ts', () => {
         .set('Authorization', 'Bearer parent-token');
       expect(a.status).toBe(200);
       expect(p.status).toBe(200);
-      expect(quizService.getAssessmentHistory).toHaveBeenCalledWith('admin-1', 'ADMIN', {
+      expect(quizService.getAssessmentHistoryPage).toHaveBeenCalledWith('admin-1', 'ADMIN', {
         q: 's6',
         studentId: ID,
       });
-      expect(quizService.getAssessmentHistory).toHaveBeenCalledWith('parent-1', 'PARENT', {
+      expect(quizService.getAssessmentHistoryPage).toHaveBeenCalledWith('parent-1', 'PARENT', {
         q: undefined,
         studentId: undefined,
       });
