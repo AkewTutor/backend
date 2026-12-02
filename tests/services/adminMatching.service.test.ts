@@ -16,6 +16,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/config/db.js', () => {
   const p = {
+    availabilitySlot: {
+      findMany: vi.fn().mockResolvedValue([
+        {
+          startTime: new Date('2026-12-07T16:00:00Z'),
+          endTime: new Date('2026-12-07T17:00:00Z'),
+        },
+      ]),
+    },
     cohort: {
       findUnique: vi.fn(),
       update: vi.fn(),
@@ -199,8 +207,17 @@ describe('approveBooking / rejectBooking', () => {
 
     expect(result.status).toBe('PENDING_PAYMENT');
     expect(prisma.cohort.update).toHaveBeenCalledWith({
-      where: { id: cohortId },
-      data: { status: 'PENDING_PAYMENT', adminApprovedById: adminId },
+      where: { id: cohortId, status: 'PENDING_ADMIN_APPROVAL' },
+      data: {
+        status: 'PENDING_PAYMENT',
+        adminApprovedById: adminId,
+        sessionsPerWeek: 1,
+        schedule: {
+          recurringSlots: [
+            { startTime: '2026-12-07T16:00:00.000Z', endTime: '2026-12-07T17:00:00.000Z' },
+          ],
+        },
+      },
     });
   });
 

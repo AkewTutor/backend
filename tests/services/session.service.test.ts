@@ -72,6 +72,26 @@ function resetMocks() {
 describe('generateSessionsForCohort', () => {
   beforeEach(resetMocks);
 
+  it('uses the confirmed slots instead of the tutor’s current availability', async () => {
+    (prisma.cohort.findUnique as any).mockResolvedValue({
+      id: COHORT_ID,
+      tutorId: TUTOR_ID,
+      sessionsPerWeek: 1,
+      schedule: {
+        recurringSlots: [
+          { startTime: '2026-12-07T16:00:00.000Z', endTime: '2026-12-07T17:00:00.000Z' },
+        ],
+      },
+    });
+    vi.mocked(prisma.scheduledSession.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.scheduledSession.createMany).mockResolvedValue({ count: 4 });
+
+    await expect(generateSessionsForCohort(COHORT_ID)).resolves.toEqual({ created: 4 });
+    expect(prisma.availabilitySlot.findMany).not.toHaveBeenCalled();
+    const rows = vi.mocked(prisma.scheduledSession.createMany).mock.calls[0]![0].data;
+    expect(rows).toHaveLength(4);
+  });
+
   it('sets Cohort.sessionsPerWeek from the count of distinct matched recurring AvailabilitySlots', async () => {
     (prisma.cohort.findUnique as any).mockResolvedValue({
       id: COHORT_ID,

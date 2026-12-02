@@ -16,6 +16,7 @@ import request from 'supertest';
 vi.mock('../../src/services/promotion.service.js', () => ({
   createPromotion: vi.fn(),
   listActivePromotions: vi.fn(),
+  listPromotionsForAdmin: vi.fn(),
   applyToPayment: vi.fn(),
   updatePromotion: vi.fn(),
 }));
@@ -58,6 +59,22 @@ describe('promotion.routes.ts', () => {
     const res = await request(app).get('/api/v1/promotions/active');
 
     expect(res.status).toBe(200);
+  });
+
+  it('lists inactive promotions through the admin route only', async () => {
+    const inactivePromotion = { id: 'promo-1', code: 'FLAT50', isActive: false };
+    vi.mocked(promotionService.listPromotionsForAdmin).mockResolvedValue([
+      inactivePromotion,
+    ] as never);
+    const endpoint = '/api/v1/admin/promotions';
+
+    const tutor = await request(app).get(endpoint).set('Authorization', 'Bearer tutor-token');
+    const admin = await request(app).get(endpoint).set('Authorization', 'Bearer admin-token');
+
+    expect(tutor.status).toBe(403);
+    expect(admin.status).toBe(200);
+    expect(admin.body.data.promotions).toEqual([inactivePromotion]);
+    expect(promotionService.listPromotionsForAdmin).toHaveBeenCalledTimes(1);
   });
 
   it('POST /admin/promotions requires Admin — 401 with no token', async () => {

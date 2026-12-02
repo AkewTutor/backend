@@ -48,7 +48,11 @@ vi.mock('../../src/services/session.service.js', () => ({
 }));
 
 import { generateSessionsForCohort } from '../../src/services/session.service.js';
-import { handleChapaWebhook, initiatePayment } from '../../src/services/payment.service.js';
+import {
+  handleChapaWebhook,
+  initiatePayment,
+  previewPayment,
+} from '../../src/services/payment.service.js';
 import {
   assertTestDbReachable,
   disconnectTestDb,
@@ -129,6 +133,7 @@ describe('payment.service.ts — Integration (persistence)', () => {
     const { studentUser, membership } = await seedRealPendingMembership();
 
     const initiated = await initiatePayment(studentUser.id, 'STUDENT', membership.id);
+    expect(initiated.amount).toBe('2800.00');
     const rawBody = Buffer.from(JSON.stringify({ event: 'SUCCESS', tx_ref: initiated.paymentId }));
 
     await handleChapaWebhook(rawBody, 'valid-signature');
@@ -138,12 +143,48 @@ describe('payment.service.ts — Integration (persistence)', () => {
       where: { id: initiated.paymentId },
     });
     expect(paymentAfter.status).toBe('SUCCESS');
+    expect(paymentAfter.amount.toFixed(2)).toBe('2800.00');
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const membershipAfter = await (testPrisma as any).cohortMembership.findUnique({
       where: { id: membership.id },
     });
     expect(membershipAfter.billingCycleAnchorDate).not.toBeNull();
+  });
+
+  it('captures the billing schedule for a legacy pending cohort and reuses it after availability changes', async () => {
+    const { studentUser, cohort, membership } = await seedRealPendingMembership();
+    await testPrisma.cohort.update({
+      where: { id: cohort.id },
+      data: { status: 'PENDING_PAYMENT', sessionsPerWeek: null },
+    });
+    const slots = [
+      { dayOfWeek: 1, startTime: '2026-12-07T16:00:00Z', endTime: '2026-12-07T17:00:00Z' },
+      { dayOfWeek: 3, startTime: '2026-12-09T16:00:00Z', endTime: '2026-12-09T17:00:00Z' },
+    ];
+    await testPrisma.availabilitySlot.createMany({
+      data: slots.map((slot) => ({ ...slot, tutorId: cohort.tutorId, isRecurring: true })),
+    });
+    const preview = () => previewPayment(studentUser.id, 'STUDENT', membership.id);
+    const expected = { sessionsBilled: 8, amount: '2800.00' };
+
+    await expect(preview()).resolves.toMatchObject(expected);
+    const before = await testPrisma.cohort.findUniqueOrThrow({ where: { id: cohort.id } });
+    expect(before.sessionsPerWeek).toBeNull();
+    await expect(initiatePayment(studentUser.id, 'STUDENT', membership.id)).resolves.toMatchObject({
+      amount: expected.amount,
+    });
+    const confirmed = await testPrisma.cohort.findUniqueOrThrow({ where: { id: cohort.id } });
+    expect(confirmed.sessionsPerWeek).toBe(2);
+    expect(confirmed.schedule).toMatchObject({
+      recurringSlots: slots.map(({ startTime, endTime }) => ({
+        startTime: new Date(startTime).toISOString(),
+        endTime: new Date(endTime).toISOString(),
+      })),
+    });
+
+    await testPrisma.availabilitySlot.deleteMany({ where: { tutorId: cohort.tutorId } });
+    await expect(preview()).resolves.toMatchObject(expected);
   });
 
   it('idempotent webhook replay — real row state proves no double-processing', async () => {
