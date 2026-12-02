@@ -81,12 +81,14 @@ export const getHistory = async (req: Request, res: Response, next: NextFunction
   try {
     const user = (req as any).user;
     const callerId = await resolveGamificationCallerId(user);
-    const query = req.query as { q?: string; studentId?: string };
-    const history = await quizService.getAssessmentHistory(callerId, user.role, {
+    const query = req.query as { q?: string; studentId?: string; page?: number; pageSize?: number };
+    const result = await quizService.getAssessmentHistoryPage(callerId, user.role, {
       q: query.q || undefined,
       studentId: query.studentId || undefined,
+      page: query.page,
+      pageSize: query.pageSize,
     });
-    res.status(HTTP_STATUS.OK).json(new SuccessResponse(HTTP_STATUS.OK, 'OK', { history }));
+    res.status(HTTP_STATUS.OK).json(new SuccessResponse(HTTP_STATUS.OK, 'OK', { ...result }));
   } catch (error) {
     next(error);
   }
