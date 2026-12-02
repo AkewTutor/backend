@@ -65,9 +65,11 @@ describe('payment.routes.ts', () => {
   it('returns the preview for the signed-in payer without initiating payment', async () => {
     const cohortMembershipId = '3fa85f64-5717-4562-b3fc-2c963f66afa6';
     const quote = {
-      originalAmount: '300',
-      discountAmount: '60.00',
-      amount: '240.00',
+      hourlyRate: '300',
+      sessionsBilled: 8,
+      originalAmount: '2400.00',
+      discountAmount: '480.00',
+      amount: '1920.00',
       billingPeriodDays: 28,
     };
     vi.mocked(paymentService.previewPayment).mockResolvedValue(quote);

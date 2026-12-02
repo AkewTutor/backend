@@ -25,6 +25,9 @@ vi.mock('../../src/config/db.js', () => ({
     cohort: {
       updateMany: vi.fn(),
     },
+    availabilitySlot: {
+      findMany: vi.fn(),
+    },
     pricingConfig: {
       findFirst: vi.fn(),
     },
@@ -81,6 +84,7 @@ import {
   getPaymentHistory,
   handleChapaWebhook,
   initiatePayment,
+  previewPayment,
 } from '../../src/services/payment.service.js';
 import ApiError from '../../src/utils/ApiError.js';
 import { buildPayment, buildPricingConfig } from '../factories/payments-earnings.factory.js';
@@ -101,12 +105,109 @@ function resetMocks() {
 describe('initiatePayment', () => {
   beforeEach(resetMocks);
 
+  it('previews and charges all eight sessions, with the promotion applied to the cycle subtotal', async () => {
+    const membership = buildCohortMembership({
+      cohortId: 'cohort-1',
+      studentId: 'student-1',
+      cohort: { format: 'ONE_TO_ONE', status: 'PENDING_PAYMENT', sessionsPerWeek: 2 },
+      student: { userId: 'student-1' },
+    } as any);
+    (prisma.cohortMembership.findUnique as any).mockResolvedValue(membership);
+    (prisma.pricingConfig.findFirst as any).mockResolvedValue({
+      pricePerStudentPerHour: '300',
+    });
+    vi.mocked(applyToPayment).mockResolvedValue({
+      promotionId: 'welcome',
+      discountedAmount: '1920.00',
+    });
+    (prisma.payment.create as any).mockResolvedValue(
+      buildPayment({ cohortMembershipId: membership.id }),
+    );
+
+    const quote = await previewPayment('student-1', 'STUDENT', membership.id, 'WELCOME20');
+    expect(quote).toEqual({
+      hourlyRate: '300',
+      sessionsBilled: 8,
+      originalAmount: '2400.00',
+      discountAmount: '480.00',
+      amount: '1920.00',
+      billingPeriodDays: 28,
+    });
+    expect(prisma.payment.create).not.toHaveBeenCalled();
+    expect(initiateCheckout).not.toHaveBeenCalled();
+    expect(applyToPayment).toHaveBeenCalledWith('WELCOME20', '2400.00');
+
+    await initiatePayment('student-1', 'STUDENT', membership.id, 'WELCOME20');
+    expect(initiateCheckout).toHaveBeenCalledWith(
+      '1920.00',
+      expect.any(String),
+      expect.any(String),
+    );
+    const saved = vi.mocked(prisma.payment.create).mock.calls[0]![0].data;
+    expect(saved.amount.toString()).toBe('1920');
+    expect(prisma.availabilitySlot.findMany).not.toHaveBeenCalled();
+  });
+
+  it('freezes a legacy booking schedule at checkout without writing during preview', async () => {
+    const membership = buildCohortMembership({
+      cohortId: 'cohort-legacy',
+      studentId: 'student-1',
+      cohort: {
+        id: 'cohort-legacy',
+        tutorId: 'tutor-1',
+        format: 'ONE_TO_ONE',
+        status: 'PENDING_PAYMENT',
+        sessionsPerWeek: null,
+        schedule: null,
+      },
+      student: { userId: 'student-1' },
+    } as any);
+    (prisma.cohortMembership.findUnique as any).mockResolvedValue(membership);
+    (prisma.pricingConfig.findFirst as any).mockResolvedValue({ pricePerStudentPerHour: '25.50' });
+    const startTime = '2026-12-07T16:00:00.000Z';
+    const endTime = '2026-12-07T17:00:00.000Z';
+    vi.mocked(prisma.availabilitySlot.findMany).mockResolvedValue([
+      { startTime: new Date(startTime), endTime: new Date(endTime) },
+    ] as never);
+    vi.mocked(prisma.cohort.updateMany).mockResolvedValue({ count: 1 });
+    (prisma.payment.create as any).mockResolvedValue(
+      buildPayment({ cohortMembershipId: membership.id }),
+    );
+
+    await expect(previewPayment('student-1', 'STUDENT', membership.id)).resolves.toMatchObject({
+      sessionsBilled: 4,
+      amount: '102.00',
+    });
+    expect(prisma.cohort.updateMany).not.toHaveBeenCalled();
+    await initiatePayment('student-1', 'STUDENT', membership.id);
+    expect(prisma.cohort.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { sessionsPerWeek: 1, schedule: { recurringSlots: [{ startTime, endTime }] } },
+      }),
+    );
+    expect(initiateCheckout).toHaveBeenCalledWith('102.00', expect.any(String), expect.any(String));
+  });
+
+  it('does not start checkout for a cohort still awaiting admin approval', async () => {
+    const membership = buildCohortMembership({
+      cohortId: 'cohort-1',
+      studentId: 'student-1',
+      cohort: { format: 'ONE_TO_ONE', status: 'PENDING_ADMIN_APPROVAL', sessionsPerWeek: null },
+      student: { userId: 'student-1' },
+    } as any);
+    (prisma.cohortMembership.findUnique as any).mockResolvedValue(membership);
+    await expect(initiatePayment('student-1', 'STUDENT', membership.id)).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    expect(prisma.payment.create).not.toHaveBeenCalled();
+  });
+
   it('begins a Chapa checkout for an Admin-approved membership', async () => {
     const membership = buildCohortMembership({
       cohortId: 'cohort-1',
       studentId: 'student-1',
       status: 'PENDING_PAYMENT',
-      cohort: { format: 'ONE_TO_ONE' },
+      cohort: { format: 'ONE_TO_ONE', status: 'PENDING_PAYMENT', sessionsPerWeek: 2 },
       student: { userId: 'student-1' },
     } as any);
     const pricing = buildPricingConfig({
@@ -149,7 +250,7 @@ describe('initiatePayment', () => {
       cohortId: 'cohort-1',
       studentId: 'student-1',
       status: 'PENDING_PAYMENT',
-      cohort: { format: 'ONE_TO_ONE' },
+      cohort: { format: 'ONE_TO_ONE', status: 'PENDING_PAYMENT', sessionsPerWeek: 2 },
       student: { userId: 'student-1' },
     } as any);
     const rateXConfig = buildPricingConfig({
@@ -187,7 +288,7 @@ describe('initiatePayment', () => {
       cohortId: 'cohort-1',
       studentId: 'student-1',
       status: 'ACTIVE',
-      cohort: { format: 'ONE_TO_ONE' },
+      cohort: { format: 'ONE_TO_ONE', status: 'PENDING_PAYMENT', sessionsPerWeek: 2 },
       student: { userId: 'student-1' },
     } as any);
     (prisma.cohortMembership.findUnique as any).mockResolvedValue(membership);
@@ -208,7 +309,7 @@ describe('initiatePayment', () => {
       cohortId: 'cohort-1',
       studentId: 'student-1',
       status: 'PENDING_PAYMENT',
-      cohort: { format: 'ONE_TO_ONE' },
+      cohort: { format: 'ONE_TO_ONE', status: 'PENDING_PAYMENT', sessionsPerWeek: 2 },
       student: { userId: 'student-1' },
     } as any);
     (prisma.cohortMembership.findUnique as any).mockResolvedValue(membership);
@@ -229,7 +330,7 @@ describe('initiatePayment', () => {
       cohortId: 'cohort-1',
       studentId: 'student-9',
       status: 'PENDING_PAYMENT',
-      cohort: { format: 'ONE_TO_ONE' },
+      cohort: { format: 'ONE_TO_ONE', status: 'PENDING_PAYMENT', sessionsPerWeek: 2 },
       student: { userId: 'student-9' },
     } as any);
     (prisma.cohortMembership.findUnique as any).mockResolvedValue(membership);
@@ -251,7 +352,7 @@ describe('initiatePayment', () => {
       cohortId: 'cohort-1',
       studentId: 'student-1',
       status: 'PENDING_PAYMENT',
-      cohort: { format: 'ONE_TO_ONE' },
+      cohort: { format: 'ONE_TO_ONE', status: 'PENDING_PAYMENT', sessionsPerWeek: 2 },
       student: { userId: 'student-1' },
     } as any);
     (prisma.cohortMembership.findUnique as any).mockResolvedValue(membership);

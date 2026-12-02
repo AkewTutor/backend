@@ -2,6 +2,7 @@ import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import * as cohortService from './cohort.service.js';
 import { dispatchNotification } from './notification.service.js';
+import { captureCohortSchedule } from './cohortSchedule.service.js';
 
 export async function listPendingApprovals(
   overdueOnly: boolean,
@@ -56,9 +57,10 @@ export async function approveBooking(cohortId: string, adminId: string): Promise
     throw new ApiError(409, 'This case is not awaiting approval');
   }
 
+  const confirmedSchedule = await captureCohortSchedule(cohort.tutorId, cohort.sessionsPerWeek);
   const result = await prisma.cohort.update({
-    where: { id: cohortId },
-    data: { status: 'PENDING_PAYMENT', adminApprovedById: adminId },
+    where: { id: cohortId, status: 'PENDING_ADMIN_APPROVAL' },
+    data: { status: 'PENDING_PAYMENT', adminApprovedById: adminId, ...confirmedSchedule },
   });
 
   // Tell every member their match was approved and payment is next.
@@ -129,13 +131,14 @@ export async function manuallyAssembleGroup(
       throw new ApiError(409, 'One or more of these requests have already been assigned');
     }
 
+    const confirmedSchedule = await captureCohortSchedule(tutorId, 1, tx);
     const cohort = await tx.cohort.create({
       data: {
         status: 'PENDING_PAYMENT',
         format: reqs.length === 1 ? ('ONE_TO_ONE' as any) : ('ONE_TO_FIVE' as any),
         tutorId,
         subjectId: sub,
-        sessionsPerWeek: 1,
+        ...confirmedSchedule,
       },
     });
 

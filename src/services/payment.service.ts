@@ -6,10 +6,11 @@ import { generateSessionsForCohort } from './session.service.js';
 import logger from '../utils/logger.js';
 import { env } from '../config/env.js';
 import { Prisma } from '@prisma/client';
+import { BILLING_CYCLE_WEEKS, captureCohortSchedule } from './cohortSchedule.service.js';
 
-const BILLING_PERIOD_DAYS = 28;
+const BILLING_PERIOD_DAYS = BILLING_CYCLE_WEEKS * 7;
 
-export async function previewPayment(
+async function getPaymentQuote(
   callerId: string,
   callerRole: string,
   cohortMembershipId: string,
@@ -31,26 +32,61 @@ export async function previewPayment(
   } else if (callerRole !== 'STUDENT' || callerId !== membership.student.userId) {
     throw new ApiError(403, 'Insufficient permissions to pay for this student');
   }
-  if (membership.status !== 'PENDING_PAYMENT') {
+  const { cohort } = membership;
+  if (
+    membership.status !== 'PENDING_PAYMENT' ||
+    (cohort.status !== 'PENDING_PAYMENT' && cohort.status !== 'ACTIVE')
+  ) {
     throw new ApiError(409, 'This membership is not awaiting payment');
   }
 
   const pricing = await prisma.pricingConfig.findFirst({
-    where: { format: membership.cohort.format, isActive: true },
+    where: { format: cohort.format, isActive: true },
   });
 
   if (!pricing) throw new ApiError(500, 'Pricing configuration missing');
 
-  const originalAmount = pricing.pricePerStudentPerHour.toString();
+  // Bookings created before schedule capture may still need a frozen cadence.
+  const schedule =
+    cohort.sessionsPerWeek === null ||
+    (cohort.status === 'PENDING_PAYMENT' && cohort.schedule === null)
+      ? await captureCohortSchedule(cohort.tutorId, cohort.sessionsPerWeek)
+      : null;
+  const sessionsPerWeek = schedule?.sessionsPerWeek ?? cohort.sessionsPerWeek;
+  if (sessionsPerWeek === null || sessionsPerWeek <= 0) {
+    throw new ApiError(409, 'This class needs enough recurring availability before payment');
+  }
+
+  const sessionsBilled = sessionsPerWeek * BILLING_CYCLE_WEEKS;
+  const hourlyRate = pricing.pricePerStudentPerHour.toString();
+  const originalAmount = new Prisma.Decimal(hourlyRate)
+    .times(sessionsBilled)
+    .toFixed(2, Prisma.Decimal.ROUND_HALF_UP);
   const amount = promotionCode
     ? (await applyToPayment(promotionCode, originalAmount)).discountedAmount
     : originalAmount;
   return {
-    originalAmount,
-    discountAmount: new Prisma.Decimal(originalAmount).minus(amount).toFixed(2),
-    amount,
-    billingPeriodDays: BILLING_PERIOD_DAYS,
+    cohort,
+    schedule,
+    quote: {
+      hourlyRate,
+      sessionsBilled,
+      originalAmount,
+      discountAmount: new Prisma.Decimal(originalAmount).minus(amount).toFixed(2),
+      amount,
+      billingPeriodDays: BILLING_PERIOD_DAYS,
+    },
   };
+}
+
+export async function previewPayment(
+  callerId: string,
+  callerRole: string,
+  cohortMembershipId: string,
+  promotionCode?: string,
+) {
+  const { quote } = await getPaymentQuote(callerId, callerRole, cohortMembershipId, promotionCode);
+  return quote;
 }
 
 export async function initiatePayment(
@@ -59,12 +95,38 @@ export async function initiatePayment(
   cohortMembershipId: string,
   promotionCode?: string,
 ) {
-  const { amount, billingPeriodDays } = await previewPayment(
+  const { cohort, schedule, quote } = await getPaymentQuote(
     callerId,
     callerRole,
     cohortMembershipId,
     promotionCode,
   );
+  if (schedule) {
+    const { count } = await prisma.cohort.updateMany({
+      where: {
+        id: cohort.id,
+        sessionsPerWeek: cohort.sessionsPerWeek,
+        schedule: { equals: Prisma.AnyNull },
+        status: cohort.status,
+      },
+      data: schedule,
+    });
+    if (count === 0) {
+      const refreshed = await getPaymentQuote(
+        callerId,
+        callerRole,
+        cohortMembershipId,
+        promotionCode,
+      );
+      if (refreshed.schedule || refreshed.quote.amount !== quote.amount) {
+        throw new ApiError(
+          409,
+          'The class schedule changed. Check the payment total and try again',
+        );
+      }
+    }
+  }
+  const { amount, billingPeriodDays } = quote;
   const billingPeriodStart = new Date();
   const payment = await prisma.payment.create({
     data: {

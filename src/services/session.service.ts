@@ -1,14 +1,18 @@
 import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { assertAccountStatusAllowsAccess } from './studentProfile.service.js';
+import { BILLING_CYCLE_WEEKS, readCohortSchedule } from './cohortSchedule.service.js';
 
 export async function generateSessionsForCohort(cohortId: string): Promise<{ created: number }> {
   const cohort = await prisma.cohort.findUnique({ where: { id: cohortId } });
   if (!cohort) throw new Error('Cohort not found');
 
-  const recurringSlots = await prisma.availabilitySlot.findMany({
-    where: { tutorId: cohort.tutorId, isRecurring: true },
-  });
+  const recurringSlots =
+    readCohortSchedule(cohort.schedule) ??
+    (await prisma.availabilitySlot.findMany({
+      where: { tutorId: cohort.tutorId, isRecurring: true },
+      orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }, { id: 'asc' }],
+    }));
 
   let sessionsPerWeek = cohort.sessionsPerWeek;
   if (sessionsPerWeek === null) {
@@ -23,7 +27,7 @@ export async function generateSessionsForCohort(cohortId: string): Promise<{ cre
   const existingSessions = await prisma.scheduledSession.findMany({
     where: { cohortId },
   });
-  if (existingSessions.length >= sessionsPerWeek * 4) {
+  if (existingSessions.length >= sessionsPerWeek * BILLING_CYCLE_WEEKS) {
     return { created: 0 };
   }
 
@@ -37,12 +41,12 @@ export async function generateSessionsForCohort(cohortId: string): Promise<{ cre
     scheduledEnd: Date;
     status: 'SCHEDULED';
   }> = [];
-  for (const slot of recurringSlots) {
+  for (const slot of recurringSlots.slice(0, sessionsPerWeek)) {
     const anchorStart = new Date(slot.startTime).getTime();
     const anchorEnd = new Date(slot.endTime).getTime();
     if (Number.isNaN(anchorStart) || Number.isNaN(anchorEnd)) continue;
     const weeksToSkip = anchorStart > now ? 0 : Math.ceil((now - anchorStart) / WEEK_MS);
-    for (let week = 0; week < 4; week++) {
+    for (let week = 0; week < BILLING_CYCLE_WEEKS; week++) {
       const offset = (weeksToSkip + week) * WEEK_MS;
       sessionsToCreate.push({
         cohortId,
