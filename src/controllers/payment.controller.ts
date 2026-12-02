@@ -3,7 +3,20 @@ import {
   initiatePayment,
   handleChapaWebhook,
   getPaymentHistory,
+  previewPayment,
 } from '../services/payment.service.js';
+import type { AuthRequest } from '../types/index.js';
+
+export async function preview(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const { id, role } = req.user!;
+    const { cohortMembershipId, promotionCode } = req.body;
+    const data = await previewPayment(id, role, cohortMembershipId, promotionCode);
+    res.status(200).json({ statusCode: 200, success: true, message: 'OK', data });
+  } catch (error) {
+    next(error);
+  }
+}
 
 export async function initiate(req: Request, res: Response, next: NextFunction) {
   try {

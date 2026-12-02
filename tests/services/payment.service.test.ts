@@ -196,6 +196,11 @@ describe('initiatePayment', () => {
       statusCode: 409,
       message: 'This membership is not awaiting payment',
     });
+    await expect(
+      initiatePayment('different-student', 'STUDENT', membership.id),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+    });
   });
 
   it('invalid/expired promotion code throws ApiError(400, "Invalid or expired promotion code")', async () => {

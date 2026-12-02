@@ -16,6 +16,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 
 vi.mock('../../src/services/payment.service.js', () => ({
+  previewPayment: vi.fn(),
   initiatePayment: vi.fn(),
   handleChapaWebhook: vi.fn(),
   getPaymentHistory: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock('../../src/utils/jwt.js', () => ({
   verifyAccessToken: vi.fn((token: string) => {
     if (token === 'student-token') return { id: 'student-1', role: 'STUDENT' };
     if (token === 'parent-token') return { id: 'parent-1', role: 'PARENT' };
+    if (token === 'tutor-token') return { id: 'tutor-1', role: 'TUTOR' };
     throw new Error('invalid token');
   }),
 }));
@@ -60,11 +62,46 @@ describe('payment.routes.ts', () => {
     expect(paymentService.initiatePayment).not.toHaveBeenCalled();
   });
 
+  it('returns the preview for the signed-in payer without initiating payment', async () => {
+    const cohortMembershipId = '3fa85f64-5717-4562-b3fc-2c963f66afa6';
+    const quote = {
+      originalAmount: '300',
+      discountAmount: '60.00',
+      amount: '240.00',
+      billingPeriodDays: 28,
+    };
+    vi.mocked(paymentService.previewPayment).mockResolvedValue(quote);
+    const res = await request(app)
+      .post('/api/v1/payments/preview')
+      .set('Authorization', 'Bearer student-token')
+      .send({ cohortMembershipId, promotionCode: 'WELCOME20' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual(quote);
+    expect(paymentService.previewPayment).toHaveBeenCalledWith(
+      'student-1',
+      'STUDENT',
+      cohortMembershipId,
+      'WELCOME20',
+    );
+    expect(paymentService.initiatePayment).not.toHaveBeenCalled();
+  });
+
   it('GET /payments/history requires auth — 401 with no Authorization header', async () => {
     const res = await request(app).get('/api/v1/payments/history');
 
     expect(res.status).toBe(401);
     expect(paymentService.getPaymentHistory).not.toHaveBeenCalled();
+  });
+
+  it('rejects a tutor starting student checkout', async () => {
+    const res = await request(app)
+      .post('/api/v1/payments/initiate')
+      .set('Authorization', 'Bearer tutor-token')
+      .send({ cohortMembershipId: '3fa85f64-5717-4562-b3fc-2c963f66afa6' });
+
+    expect(res.status).toBe(403);
+    expect(paymentService.initiatePayment).not.toHaveBeenCalled();
   });
 
   it('POST /payments/initiate succeeds with a Student token', async () => {

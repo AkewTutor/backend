@@ -34,6 +34,21 @@ export async function listActivePromotions() {
   });
 }
 
+export async function listPromotionsForAdmin() {
+  return prisma.promotionCode.findMany({
+    orderBy: { createdAt: 'desc' },
+    select: {
+      id: true,
+      code: true,
+      discountType: true,
+      discountValue: true,
+      validFrom: true,
+      validTo: true,
+      isActive: true,
+    },
+  });
+}
+
 export async function applyToPayment(code: string, originalAmount: string) {
   const now = new Date();
   const promo = await prisma.promotionCode.findUnique({
@@ -67,6 +82,13 @@ export async function applyToPayment(code: string, originalAmount: string) {
 export async function updatePromotion(id: string, data: any) {
   const promo = await prisma.promotionCode.findUnique({ where: { id } });
   if (!promo) throw new ApiError(404, 'Promotion not found');
+
+  if (data.validTo !== undefined) {
+    const end = typeof data.validTo === 'string' ? Date.parse(data.validTo) : NaN;
+    if (!Number.isFinite(end) || end <= new Date(data.validFrom ?? promo.validFrom).getTime()) {
+      throw new ApiError(400, 'End date must be after start date');
+    }
+  }
 
   return prisma.promotionCode.update({
     where: { id },

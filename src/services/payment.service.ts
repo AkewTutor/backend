@@ -7,7 +7,9 @@ import logger from '../utils/logger.js';
 import { env } from '../config/env.js';
 import { Prisma } from '@prisma/client';
 
-export async function initiatePayment(
+const BILLING_PERIOD_DAYS = 28;
+
+export async function previewPayment(
   callerId: string,
   callerRole: string,
   cohortMembershipId: string,
@@ -19,10 +21,6 @@ export async function initiatePayment(
   });
 
   if (!membership) throw new ApiError(404, 'CohortMembership not found');
-  if (membership.status !== 'PENDING_PAYMENT') {
-    throw new ApiError(409, 'This membership is not awaiting payment');
-  }
-
   if (callerRole === 'PARENT') {
     const parentProfile = await prisma.parentProfile.findUnique({ where: { userId: callerId } });
     if (!parentProfile) throw new ApiError(403, 'Insufficient permissions to pay for this student');
@@ -30,8 +28,11 @@ export async function initiatePayment(
       where: { parentId: parentProfile.id, studentId: membership.studentId, status: 'ACTIVE' },
     });
     if (!rel) throw new ApiError(403, 'Insufficient permissions to pay for this student');
-  } else if (callerRole === 'STUDENT' && callerId !== membership.student.userId) {
+  } else if (callerRole !== 'STUDENT' || callerId !== membership.student.userId) {
     throw new ApiError(403, 'Insufficient permissions to pay for this student');
+  }
+  if (membership.status !== 'PENDING_PAYMENT') {
+    throw new ApiError(409, 'This membership is not awaiting payment');
   }
 
   const pricing = await prisma.pricingConfig.findFirst({
@@ -40,20 +41,40 @@ export async function initiatePayment(
 
   if (!pricing) throw new ApiError(500, 'Pricing configuration missing');
 
-  let amount = pricing.pricePerStudentPerHour.toString();
+  const originalAmount = pricing.pricePerStudentPerHour.toString();
+  const amount = promotionCode
+    ? (await applyToPayment(promotionCode, originalAmount)).discountedAmount
+    : originalAmount;
+  return {
+    originalAmount,
+    discountAmount: new Prisma.Decimal(originalAmount).minus(amount).toFixed(2),
+    amount,
+    billingPeriodDays: BILLING_PERIOD_DAYS,
+  };
+}
 
-  if (promotionCode) {
-    const discounted = await applyToPayment(promotionCode, amount);
-    amount = discounted.discountedAmount;
-  }
-
+export async function initiatePayment(
+  callerId: string,
+  callerRole: string,
+  cohortMembershipId: string,
+  promotionCode?: string,
+) {
+  const { amount, billingPeriodDays } = await previewPayment(
+    callerId,
+    callerRole,
+    cohortMembershipId,
+    promotionCode,
+  );
+  const billingPeriodStart = new Date();
   const payment = await prisma.payment.create({
     data: {
       cohortMembershipId,
       amount: new Prisma.Decimal(amount),
       status: 'PENDING',
-      billingPeriodStart: new Date(),
-      billingPeriodEnd: new Date(Date.now() + 28 * 24 * 60 * 60 * 1000), // 28 days
+      billingPeriodStart,
+      billingPeriodEnd: new Date(
+        billingPeriodStart.getTime() + billingPeriodDays * 24 * 60 * 60 * 1000,
+      ),
     },
   });
 

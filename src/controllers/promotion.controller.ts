@@ -25,6 +25,15 @@ export const adminCreate = async (req: Request, res: Response, next: NextFunctio
   }
 };
 
+export const adminList = async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const promotions = await promotionService.listPromotionsForAdmin();
+    res.status(200).json({ statusCode: 200, success: true, message: 'OK', data: { promotions } });
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const adminEdit = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const adminId = (req as any).user?.id;
