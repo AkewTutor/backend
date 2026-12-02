@@ -57,5 +57,7 @@ export const historyQuerySchema = z.object({
   query: z.object({
     q: z.string().trim().max(100).optional(),
     studentId: z.string().uuid().optional(),
+    page: z.coerce.number().int().min(1).optional(),
+    pageSize: z.coerce.number().int().min(1).max(50).optional(),
   }),
 });
