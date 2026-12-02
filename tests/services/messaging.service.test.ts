@@ -229,6 +229,38 @@ describe('listMessages', () => {
     });
   });
 
+  it('adds senderName and senderRole from the joined sender and strips the raw sender object', async () => {
+    (prisma.cohort.findUnique as any).mockResolvedValue(
+      mockCohort({ memberships: [membership('student-1')] }),
+    );
+    (prisma.messageThread.findUnique as any).mockResolvedValue(mockThread());
+    (prisma.message.findMany as any).mockResolvedValue([
+      {
+        id: 'm1',
+        threadId,
+        senderId: tutorId,
+        body: 'hi',
+        createdAt: new Date('2026-01-01T10:00:00Z'),
+        sender: { name: 'Tutor T', role: 'TUTOR' },
+      },
+      {
+        id: 'm2',
+        threadId,
+        senderId: 'gone',
+        body: 'orphan',
+        createdAt: new Date('2026-01-01T10:01:00Z'),
+        sender: null,
+      },
+    ]);
+    (prisma.message.count as any).mockResolvedValue(2);
+
+    const result = await listMessages('student-1', cohortId, 1, 50);
+
+    expect(result.messages[0]).toMatchObject({ senderName: 'Tutor T', senderRole: 'TUTOR' });
+    expect(result.messages[0]).not.toHaveProperty('sender');
+    expect(result.messages[1].senderName).toBeUndefined();
+    expect(result.messages[1].senderRole).toBeUndefined();
+  });
   it('archived thread still returns full history — archiving is a client list-visibility change only, never a deletion', async () => {
     (prisma.cohort.findUnique as any).mockResolvedValue(
       mockCohort({
