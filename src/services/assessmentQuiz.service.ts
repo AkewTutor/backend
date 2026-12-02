@@ -273,15 +273,13 @@ export async function getAssessmentHistory(
   if (role === 'PARENT') {
     studentWhere.guardianRelationships = { some: { parentId: callerId, status: 'ACTIVE' } };
   }
-  if (filters.q) {
-    studentWhere.user = {
-      OR: [
-        { email: { contains: filters.q, mode: 'insensitive' } },
-        { phone: { contains: filters.q } },
-        { name: { contains: filters.q, mode: 'insensitive' } },
-      ],
-    };
-  }
+  const userMatch = (q: string, withPhone: boolean) => ({
+    OR: [
+      { email: { contains: q, mode: 'insensitive' as const } },
+      ...(withPhone ? [{ phone: { contains: q } }] : []),
+      { name: { contains: q, mode: 'insensitive' as const } },
+    ],
+  });
 
   const attempts = await prisma.assessmentAttempt.findMany({
     where: {
@@ -289,6 +287,14 @@ export async function getAssessmentHistory(
         ...(filters.studentId ? { studentId: filters.studentId } : {}),
         student: studentWhere,
       },
+      ...(filters.q
+        ? {
+            OR: [
+              { cohortMembership: { student: { user: userMatch(filters.q, true) } } },
+              { quiz: { cohort: { tutor: { user: userMatch(filters.q, false) } } } },
+            ],
+          }
+        : {}),
     },
     orderBy: { submittedAt: 'desc' },
     take: 200,
