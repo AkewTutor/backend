@@ -14,7 +14,7 @@ export async function requestSwitch(
 
   const membership = await prisma.cohortMembership.findFirst({
     where: { studentId, status: 'ACTIVE' },
-    include: { cohort: true },
+    include: { cohort: { include: { tutor: true } } },
   });
 
   if (!membership) {
@@ -27,7 +27,7 @@ export async function requestSwitch(
 
   // Payment is linked to the membership, not the student
   const payment = await (prisma as any).payment.findFirst({
-    where: { cohortMembershipId: membership.id },
+    where: { cohortMembershipId: membership.id, status: 'SUCCESS' },
     orderBy: { createdAt: 'desc' },
   });
 
@@ -46,19 +46,30 @@ export async function requestSwitch(
   });
 
   let refundId = null;
-  if (payment && (payment as any).sessionsRemaining > 0) {
+  const proration = payment
+    ? await refundService.calculateProration(payment.id, 'FORMAT_SWITCH')
+    : null;
+  if (payment && proration && proration.sessionsRemaining > 0) {
     const refund = await refundService.createPendingRefund(payment.id, 'FORMAT_SWITCH');
     refundId = refund ? refund.id : null;
   }
 
-  dispatchNotification(membership.cohort.tutorId, 'FORMAT_SWITCH' as any, {
-    message: 'student switched format',
-  });
+  const tutorUserId = (membership.cohort as any).tutor?.userId;
+  if (tutorUserId) {
+    dispatchNotification(tutorUserId, 'FORMAT_SWITCH' as any, {
+      message: 'student switched format',
+    });
+  }
 
   const mr = await matchingService.createMatchRequestForFormat({
     studentId,
     subjectId: membership.cohort.subjectId,
     toFormat,
+  });
+
+  await prisma.formatSwitchRequest.updateMany({
+    where: { fromMembershipId: membership.id },
+    data: { refundId, newMatchRequestId: mr.id },
   });
 
   return {

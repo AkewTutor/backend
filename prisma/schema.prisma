@@ -66,6 +66,7 @@ enum NotificationType {
   PLATFORM_ANNOUNCEMENT
   NEW_MESSAGE
   ADMIN_REVIEW_REQUIRED
+  FORMAT_SWITCH
   ATTENDANCE_REVIEW_RESOLVED
 }
 
@@ -226,6 +227,7 @@ model ParentProfile {
 }
 
 model TutorProfile {
+  assessmentQuizzes AssessmentQuiz[]
   id                    String                  @id @default(uuid())
   userId                String                  @unique
   profilePictureUrl     String?
@@ -453,6 +455,7 @@ enum MembershipStatus {
 }
 
 model Cohort {
+  assessmentQuizzes AssessmentQuiz[]
   complaints                    ComplaintReport[]
   id                            String            @id @default(uuid())
   tutorId                       String
@@ -483,6 +486,7 @@ model Cohort {
 }
 
 model CohortMembership {
+  assessmentAttempts AssessmentAttempt[]
   id                     String               @id @default(uuid())
   cohortId               String
   studentId              String
@@ -645,6 +649,7 @@ enum MaterialFileType {
   PDF
   NOTE
   BOOK
+  VIDEO
 }
 
 model ScheduledSession {
@@ -1165,4 +1170,38 @@ model AttendanceAuditLog {
   session ScheduledSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([sessionId])
+}
+
+model AssessmentQuiz {
+  id               String   @id @default(uuid())
+  cohortId         String
+  weekStartDate    DateTime
+  title            String?
+  instructions     String
+  questions        Json
+  deletedAt        DateTime?
+  createdByTutorId String
+  createdAt        DateTime @default(now())
+
+  cohort    Cohort              @relation(fields: [cohortId], references: [id])
+  createdBy TutorProfile        @relation(fields: [createdByTutorId], references: [id])
+  attempts  AssessmentAttempt[]
+
+  @@index([cohortId, weekStartDate])
+}
+
+model AssessmentAttempt {
+  id                 String   @id @default(uuid())
+  quizId             String
+  cohortMembershipId String
+  answers            Json
+  supersededAt       DateTime?
+  score              Int
+  total              Int
+  submittedAt        DateTime @default(now())
+
+  quiz             AssessmentQuiz   @relation(fields: [quizId], references: [id])
+  cohortMembership CohortMembership @relation(fields: [cohortMembershipId], references: [id])
+
+  @@index([quizId, cohortMembershipId])
 }

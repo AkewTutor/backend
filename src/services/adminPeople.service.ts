@@ -9,6 +9,7 @@ export async function listUsers(
   search?: string,
   page: number = 1,
   limit: number = 20,
+  subjectId?: string,
 ) {
   try {
     const safePage = Math.max(1, page);
@@ -17,6 +18,19 @@ export async function listUsers(
 
     let where: any = {};
     if (role) where.role = role;
+
+    // With a subject: tutors must be verified and rank it; students must be waiting for an
+    // admin to assign them to it. Other roles ignore the filter.
+    if (subjectId && role === 'TUTOR') {
+      where.tutorProfile = {
+        verificationStatus: 'VERIFIED',
+        subjectRankings: { some: { subjectId } },
+      };
+    } else if (subjectId && role === 'STUDENT') {
+      where.studentProfile = {
+        matchRequests: { some: { subjectId, status: 'PENDING_ADMIN_ASSIGNMENT' } },
+      };
+    }
 
     if (search) {
       const searchString = typeof search === 'string' ? search : String(search);
@@ -115,4 +129,23 @@ export async function suspendAccount(
   }
 
   return { success: true };
+}
+
+export async function reactivateAccount(userId: string, adminId: string) {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) throw new ApiError(404, 'User not found');
+
+  await prisma.user.update({
+    where: { id: userId },
+    data: { status: 'ACTIVE' },
+  });
+
+  await recordAuditLog({
+    actor: adminId,
+    action: 'ACCOUNT_REACTIVATED',
+    target: userId,
+    timestamp: new Date(),
+  });
+
+  return { userId, status: 'ACTIVE' as const };
 }

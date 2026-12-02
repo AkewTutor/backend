@@ -401,5 +401,19 @@ export async function listMyRelationships(
       createdAt: true,
     },
   });
-  return { relationships };
+  const students = await prisma.studentProfile.findMany({
+    where: { id: { in: relationships.map((r) => r.studentId) } },
+    select: { id: true, user: { select: { name: true, email: true } } },
+  });
+  const userByStudent = new Map(students.map((s) => [s.id, s.user]));
+  return {
+    relationships: relationships.map((r) => {
+      const u = userByStudent.get(r.studentId);
+      return {
+        ...r,
+        studentName: u?.name?.trim() || u?.email || null,
+        studentEmail: u?.email ?? null,
+      };
+    }),
+  };
 }
