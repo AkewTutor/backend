@@ -131,9 +131,7 @@ export async function getLeaderboard(
       createdAt: { gte: startDate },
     },
     _sum: { amount: true },
-    orderBy: {
-      _sum: { amount: 'desc' },
-    },
+    orderBy: [{ _sum: { amount: 'desc' } }, { studentId: 'asc' }],
   });
 
   let callerRank = 0;

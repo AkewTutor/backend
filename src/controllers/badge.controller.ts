@@ -2,13 +2,15 @@ import { Request, Response, NextFunction } from 'express';
 import { SuccessResponse } from '../utils/ApiResponse.js';
 import { HTTP_STATUS } from '../constants/index.js';
 import * as badgeService from '../services/badge.service.js';
+import { resolveGamificationCallerId } from '../utils/profileIds.js';
 
 export const listMyBadges = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { id: callerId, role: callerRole } = (req as any).user;
+    const user = (req as any).user;
+    const callerId = await resolveGamificationCallerId(user);
     const studentId = req.query.studentId as string | undefined;
 
-    const result = await badgeService.listMyBadges(callerId, callerRole, studentId);
+    const result = await badgeService.listMyBadges(callerId, user.role, studentId);
     res.status(HTTP_STATUS.OK).json(new SuccessResponse(HTTP_STATUS.OK, 'OK', result));
   } catch (error) {
     next(error);
