@@ -36,3 +36,44 @@ export async function closeThread(threadId: string, adminId: string, reason: str
     },
   });
 }
+
+export async function listThreadsForAdmin(page: number, limit: number) {
+  const skip = (page - 1) * limit;
+  const [rows, total] = await Promise.all([
+    prisma.messageThread.findMany({
+      orderBy: { createdAt: 'desc' },
+      skip,
+      take: limit,
+      include: {
+        _count: { select: { messages: true } },
+        cohort: {
+          select: {
+            format: true,
+            subject: { select: { name: true } },
+            tutor: { select: { user: { select: { name: true } } } },
+            memberships: {
+              select: { status: true, student: { select: { user: { select: { name: true } } } } },
+            },
+          },
+        },
+      },
+    }),
+    prisma.messageThread.count(),
+  ]);
+
+  const threads = (rows as any[]).map((t) => ({
+    id: t.id,
+    cohortId: t.cohortId,
+    status: t.status,
+    createdAt: t.createdAt,
+    messageCount: t._count?.messages ?? 0,
+    format: t.cohort?.format,
+    subjectName: t.cohort?.subject?.name ?? null,
+    tutorName: t.cohort?.tutor?.user?.name ?? null,
+    studentNames: (t.cohort?.memberships ?? [])
+      .map((m: any) => m.student?.user?.name)
+      .filter(Boolean),
+  }));
+
+  return { threads, page, limit, total };
+}
