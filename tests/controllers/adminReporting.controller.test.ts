@@ -54,25 +54,24 @@ describe('adminReporting.controller.ts', () => {
     expect(res.status).toHaveBeenCalledWith(200);
   });
 
-  it('getActivity delegates req.query unchanged, no silent transformation', async () => {
-    // 8-8-support-trust-admin.md's controller table documents this handler's
-    // call as `getActivityHistory(req.query.page, req.query.limit,
-    // req.query.dateRange)` — three positional args. `eventType` is a
-    // documented query filter in 06-api/08 §8.2 but is not wired into this
-    // function-level spec's call shape or the service signature; that gap
-    // is pre-existing in Doc 08, not introduced or silently patched here.
+  it('getActivity forwards the pagination, date range and event type', async () => {
     (adminReportingService.getActivityHistory as any).mockResolvedValue({
       events: [],
       pagination: { page: 1, limit: 20, total: 0, totalPages: 0 },
     });
     const req = mockReq({
       user: { id: 'admin-1', role: 'ADMIN' },
-      query: { page: '2', limit: '10', dateRange: '7d' },
+      query: { page: '2', limit: '10', dateRange: '7d', eventType: 'PAYMENT' },
     } as any);
 
     await getActivity(req, mockRes(), vi.fn());
 
-    expect(adminReportingService.getActivityHistory).toHaveBeenCalledWith('2', '10', '7d');
+    expect(adminReportingService.getActivityHistory).toHaveBeenCalledWith(
+      '2',
+      '10',
+      '7d',
+      'PAYMENT',
+    );
   });
 
   it('getTutorPerformance delegates req.query unchanged', async () => {
@@ -82,15 +81,23 @@ describe('adminReporting.controller.ts', () => {
     });
     const req = mockReq({
       user: { id: 'admin-1', role: 'ADMIN' },
-      query: { tutorId: 'tutor-1', page: '1', limit: '20' },
+      query: {
+        tutorId: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+        page: '1',
+        limit: '20',
+        sortBy: 'complaintCount',
+        verificationStatus: 'VERIFIED',
+      },
     } as any);
 
     await getTutorPerformance(req, mockRes(), vi.fn());
 
     expect(adminReportingService.getTutorPerformanceHistory).toHaveBeenCalledWith(
-      'tutor-1',
+      '3fa85f64-5717-4562-b3fc-2c963f66afa6',
       '1',
       '20',
+      'complaintCount',
+      'VERIFIED',
     );
   });
 });
