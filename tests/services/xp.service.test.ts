@@ -201,6 +201,18 @@ describe('getLeaderboard', () => {
     }
   });
 
+  it('uses a stable secondary order for students with equal XP', async () => {
+    vi.mocked(prisma.xPLedgerEntry.groupBy).mockResolvedValue([]);
+
+    await getLeaderboard(STUDENT_ID, 'STUDENT', undefined, 'WEEKLY');
+
+    expect(prisma.xPLedgerEntry.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderBy: [{ _sum: { amount: 'desc' } }, { studentId: 'asc' }],
+      }),
+    );
+  });
+
   it('WEEKLY vs MONTHLY use genuinely different aggregation windows', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-18T12:00:00Z'));

@@ -25,7 +25,7 @@ export async function resolveCallerProfileId(user: { id: string; role: string })
 }
 
 /**
- * Gamification (XP / leaderboard) services key on StudentProfile.id for
+ * Gamification services key on StudentProfile.id for
  * students and ParentProfile.id for parents (ParentStudentRelationship.parentId
  * references ParentProfile.id). Resolve the caller's profile id at the
  * controller boundary; other roles fall through unchanged.

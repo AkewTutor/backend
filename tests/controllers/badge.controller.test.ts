@@ -14,6 +14,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
 
+vi.mock('../../src/config/db.js', () => ({
+  prisma: {
+    studentProfile: { findUnique: vi.fn() },
+    parentProfile: { findUnique: vi.fn() },
+  },
+}));
+
 vi.mock('../../src/services/badge.service.js', () => ({
   listMyBadges: vi.fn(),
   adminManageBadges: vi.fn(),
@@ -21,6 +28,7 @@ vi.mock('../../src/services/badge.service.js', () => ({
 }));
 
 import * as badgeService from '../../src/services/badge.service.js';
+import { prisma } from '../../src/config/db.js';
 import {
   listMyBadges,
   adminListAll,
@@ -45,6 +53,9 @@ describe('badge.controller.ts', () => {
   });
 
   it('listMyBadges — reaches the handler as a Student', async () => {
+    vi.mocked(prisma.studentProfile.findUnique).mockResolvedValue({
+      id: 'student-profile-1',
+    } as never);
     (badgeService.listMyBadges as any).mockResolvedValue({ badges: [] });
     const req = mockReq({ query: {}, user: { id: 'student-1', role: 'STUDENT' } } as any);
     const res = mockRes();
@@ -52,9 +63,17 @@ describe('badge.controller.ts', () => {
     await listMyBadges(req, res, vi.fn());
 
     expect(res.status).toHaveBeenCalledWith(200);
+    expect(badgeService.listMyBadges).toHaveBeenCalledWith(
+      'student-profile-1',
+      'STUDENT',
+      undefined,
+    );
   });
 
   it('listMyBadges — a Parent with ?studentId= follows the ACTIVE ParentStudentRelationship pattern', async () => {
+    vi.mocked(prisma.parentProfile.findUnique).mockResolvedValue({
+      id: 'parent-profile-1',
+    } as never);
     (badgeService.listMyBadges as any).mockResolvedValue({ badges: [] });
     const req = mockReq({
       query: { studentId: 'student-1' },
@@ -63,7 +82,15 @@ describe('badge.controller.ts', () => {
 
     await listMyBadges(req, mockRes(), vi.fn());
 
-    expect(badgeService.listMyBadges).toHaveBeenCalledWith('parent-1', 'PARENT', 'student-1');
+    expect(prisma.parentProfile.findUnique).toHaveBeenCalledWith({
+      where: { userId: 'parent-1' },
+      select: { id: true },
+    });
+    expect(badgeService.listMyBadges).toHaveBeenCalledWith(
+      'parent-profile-1',
+      'PARENT',
+      'student-1',
+    );
   });
 
   it('adminListAll delegates category/page/limit to the service', async () => {
