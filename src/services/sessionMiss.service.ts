@@ -123,7 +123,21 @@ export async function listMisses(filters: any = {}) {
   const [rows, total] = await Promise.all([
     prisma.sessionMiss.findMany({
       where,
-      include: { session: { select: { cohort: { select: { tutorId: true } } } } },
+      include: {
+        session: {
+          select: {
+            scheduledStart: true,
+            scheduledEnd: true,
+            cohort: {
+              select: {
+                tutorId: true,
+                tutor: { select: { user: { select: { name: true } } } },
+                subject: { select: { name: true } },
+              },
+            },
+          },
+        },
+      },
       orderBy: { createdAt: 'desc' },
       skip: (page - 1) * limit,
       take: limit,
@@ -134,6 +148,10 @@ export async function listMisses(filters: any = {}) {
   const misses = (rows as any[]).map(({ session, ...miss }) => ({
     ...miss,
     tutorId: session?.cohort?.tutorId ?? null,
+    tutorName: session?.cohort?.tutor?.user?.name ?? null,
+    subjectName: session?.cohort?.subject?.name ?? null,
+    scheduledStart: session?.scheduledStart ?? null,
+    scheduledEnd: session?.scheduledEnd ?? null,
   }));
 
   const escalationFlag = tutorId ? await checkTutorEscalation(tutorId) : null;

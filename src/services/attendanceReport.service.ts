@@ -1,3 +1,4 @@
+import type { NotificationType, SessionStatus } from '@prisma/client';
 import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { recordStudentCausedMiss, recordTutorCausedMiss } from './sessionMiss.service.js';
@@ -18,7 +19,7 @@ const PAID_MEMBERSHIP = {
   billingCycleAnchorDate: { not: null },
   status: { not: 'ENDED' },
 } as const;
-const EVALUATED_STATUSES = ['SCHEDULED', 'RESCHEDULED', 'COMPLETED'];
+const EVALUATED_STATUSES: SessionStatus[] = ['SCHEDULED', 'RESCHEDULED', 'COMPLETED'];
 
 type Caller = { id: string; role: string };
 type Link = { studentId: string; userId: string };
@@ -31,7 +32,7 @@ async function loadSession(sessionId: string) {
       cohort: {
         select: {
           tutorId: true,
-          tutor: { select: { userId: true } },
+          tutor: { select: { userId: true, user: { select: { name: true } } } },
           subject: { select: { name: true } },
           memberships: {
             where: PAID_MEMBERSHIP,
@@ -61,7 +62,13 @@ async function parentLinks(studentIds: string[]): Promise<Link[]> {
   }));
 }
 
-async function notify(userIds: string[], type: any, title: string, body: string, link: string) {
+async function notify(
+  userIds: string[],
+  type: NotificationType,
+  title: string,
+  body: string,
+  link: string,
+) {
   await Promise.all(
     [...new Set(userIds)].map((id) =>
       dispatchNotification(id, type, { title, body, link }).catch(() => undefined),
@@ -361,7 +368,31 @@ async function applyConsequences(s: LoadedSession, o: Extract<Outcome, { kind: '
     const tutorUser = s.cohort.tutor.userId as string;
     const when = s.scheduledStart.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
     const dispute = ' You can dispute this within ' + DISPUTE_WINDOW_HOURS + ' hours.';
-    if (o.fault === 'TUTOR') {
+    if (o.resolution.startsWith('ADMIN_')) {
+      const decision = {
+        NONE: 'The class was held.',
+        TUTOR: 'It counts as a tutor miss. A free make-up class was added.',
+        STUDENT: 'It counts as a student miss and is recorded as delivered.',
+      }[o.fault];
+      const title = 'Attendance review complete';
+      const body = `An admin reviewed the class on ${when}. ${decision}`;
+      await Promise.all([
+        notify(
+          studentUsers,
+          'ATTENDANCE_REVIEW_RESOLVED',
+          title,
+          body,
+          '/student/class-outcome/' + s.id,
+        ),
+        notify(
+          [tutorUser],
+          'ATTENDANCE_REVIEW_RESOLVED',
+          title,
+          body,
+          '/tutor/conduct-class/' + s.id,
+        ),
+      ]);
+    } else if (o.fault === 'TUTOR') {
       await notify(
         studentUsers,
         'MAKEUP_SCHEDULED',
@@ -370,7 +401,7 @@ async function applyConsequences(s: LoadedSession, o: Extract<Outcome, { kind: '
           when +
           ' was missed by the tutor. A free make-up class was added.' +
           dispute,
-        '/student/upcoming-classes?attendance=' + s.id,
+        '/student/class-outcome/' + s.id,
       );
       await notify(
         [tutorUser],
@@ -388,7 +419,7 @@ async function applyConsequences(s: LoadedSession, o: Extract<Outcome, { kind: '
           when +
           ' was recorded as missed by the student. It counts as a delivered class, with no make-up.' +
           dispute,
-        '/student/upcoming-classes?attendance=' + s.id,
+        '/student/class-outcome/' + s.id,
       );
       await notify(
         [tutorUser],
@@ -664,9 +695,21 @@ export async function getMyAttendance(caller: Caller, sessionId: string) {
     where: { sessionId, studentId, reporterId: { not: s.cohort.tutor.userId } },
     orderBy: { updatedAt: 'desc' },
   });
+  const makeup = await prisma.scheduledSession.findFirst({
+    where: { makeupForSessionId: sessionId, cohortId: s.cohortId, status: { not: 'CANCELLED' } },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { id: true, scheduledStart: true, scheduledEnd: true },
+  });
   return {
     ...base,
     studentId,
+    originalClass: {
+      subjectName: s.cohort.subject.name,
+      tutorName: s.cohort.tutor.user.name,
+      scheduledStart: s.scheduledStart,
+      scheduledEnd: s.scheduledEnd,
+    },
+    makeup,
     canAnswer: ended && s.attendanceState === 'OPEN',
     myAnswer: mine?.answer ?? null,
   };
