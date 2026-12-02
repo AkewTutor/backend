@@ -26,3 +26,14 @@ export const closeThread = async (req: Request, res: Response, next: NextFunctio
     next(error);
   }
 };
+
+export const listThreads = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const page = parseInt(req.query.page as string) || 1;
+    const limit = Math.min(parseInt(req.query.limit as string) || 20, 100);
+    const result = await adminMessagingService.listThreadsForAdmin(page, limit);
+    res.status(HTTP_STATUS.OK).json(new SuccessResponse(HTTP_STATUS.OK, 'OK', result));
+  } catch (error) {
+    next(error);
+  }
+};
