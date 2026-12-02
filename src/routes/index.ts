@@ -18,7 +18,6 @@ import adminMatchingRouter from './adminMatching.routes.js';
 import formatSwitchRouter from './formatSwitch.routes.js';
 import sessionRouter from './session.routes.js';
 import rescheduleRouter from './reschedule.routes.js';
-import weeklyAssessmentRouter from './weeklyAssessment.routes.js';
 import assessmentQuizRouter from './assessmentQuiz.routes.js';
 import messagingRouter from './messaging.routes.js';
 import adminMessagingRouter from './adminMessaging.routes.js';
@@ -67,7 +66,6 @@ router.use('/format-switch', formatSwitchRouter);
 // ── class-delivery-library ─────────────────────────────────────────
 router.use('/sessions', sessionRouter);
 router.use('/reschedule', rescheduleRouter);
-router.use('/assessments', weeklyAssessmentRouter);
 router.use('/assessment-quizzes', assessmentQuizRouter);
 router.use('/messaging', messagingRouter);
 router.use('/admin/messaging', adminMessagingRouter);
