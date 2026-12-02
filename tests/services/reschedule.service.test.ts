@@ -9,9 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/config/db.js', () => ({
   prisma: {
-    scheduledSession: { findUnique: vi.fn(), update: vi.fn() },
+    scheduledSession: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
+    cohortMembership: { findMany: vi.fn() },
     availabilitySlot: { findMany: vi.fn() },
-    rescheduleRequest: { create: vi.fn(), count: vi.fn() },
+    rescheduleRequest: { create: vi.fn(), count: vi.fn(), findFirst: vi.fn() },
+    user: { findMany: vi.fn() },
   },
 }));
 
@@ -38,6 +40,10 @@ function resetMocks() {
 describe('requestReschedule', () => {
   beforeEach(() => {
     resetMocks();
+    vi.mocked(prisma.cohortMembership.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.scheduledSession.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.rescheduleRequest.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.user.findMany).mockResolvedValue([]);
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-09-08T12:00:00Z'));
   });
@@ -49,7 +55,7 @@ describe('requestReschedule', () => {
   it('≥12h notice classified as FREE_RESCHEDULE — creates a RescheduleRequest, moves the session, increments the monthly counter; no SessionMiss', async () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
       cohortId: 'cohort-1',
       scheduledStart: new Date('2026-09-09T12:00:00Z'), // exactly 24h away
     });
@@ -77,7 +83,7 @@ describe('requestReschedule', () => {
   it('exactly at the 12-hour boundary is classified consistently (whichever side the implementation documents)', async () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
       cohortId: 'cohort-1',
       scheduledStart: new Date('2026-09-09T00:00:00Z'), // exactly 12.0h away from 2026-09-08T12:00:00Z
     });
@@ -105,7 +111,7 @@ describe('requestReschedule', () => {
     vi.clearAllMocks();
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
       cohortId: 'cohort-1',
       scheduledStart: new Date('2026-09-09T00:00:00Z'),
     });
@@ -134,7 +140,7 @@ describe('requestReschedule', () => {
   it('<12h notice classified as SAME_DAY_MISS — delegates to sessionMiss.service.ts, no RescheduleRequest created', async () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
       cohortId: 'cohort-1',
       scheduledStart: new Date('2026-09-08T18:00:00Z'), // 6h away
     });
@@ -154,7 +160,7 @@ describe('requestReschedule', () => {
   it("requested time outside the tutor's availability throws ApiError(400, ...)", async () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
       cohortId: 'cohort-1',
       scheduledStart: new Date('2026-09-09T12:00:00Z'),
     });
@@ -168,10 +174,10 @@ describe('requestReschedule', () => {
     });
   });
 
-  it('monthly cap enforced — the 3rd free reschedule in the same month is rejected', async () => {
+  it('monthly cap enforced — the 3rd free reschedule waits for admin review', async () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
       cohortId: 'cohort-1',
       scheduledStart: new Date('2026-09-09T12:00:00Z'),
     });
@@ -180,19 +186,24 @@ describe('requestReschedule', () => {
     ]);
     (prisma.rescheduleRequest.count as any).mockResolvedValue(2);
 
-    await expect(
-      requestReschedule(CALLER_ID, SESSION_ID, new Date('2026-09-09T16:00:00Z')),
-    ).rejects.toMatchObject({
-      statusCode: 409,
-      message:
-        'Free reschedule limit reached for this month — further changes require Admin review',
+    (prisma.rescheduleRequest.create as any).mockImplementation(({ data }: any) =>
+      Promise.resolve({ id: 'pending-reschedule', ...data }),
+    );
+
+    const result = await requestReschedule(CALLER_ID, SESSION_ID, new Date('2026-09-09T16:00:00Z'));
+
+    expect(result).toMatchObject({
+      classification: 'FREE_RESCHEDULE',
+      status: 'PENDING_REVIEW',
+      pendingApproval: true,
     });
+    expect(prisma.scheduledSession.update).not.toHaveBeenCalled();
   });
 
   it('monthly cap resets at the calendar-month boundary, not a rolling 30 days', async () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
       cohortId: 'cohort-1',
       scheduledStart: new Date('2026-09-09T12:00:00Z'),
     });
@@ -218,7 +229,7 @@ describe('requestReschedule', () => {
   it('a reschedule never consumes a make-up session or has a billing impact', async () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
       cohortId: 'cohort-1',
       scheduledStart: new Date('2026-09-09T12:00:00Z'),
     });
@@ -248,7 +259,7 @@ describe('requestReschedule', () => {
     vi.setSystemTime(new Date('2026-03-07T12:00:00Z'));
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
       cohortId: 'cohort-1',
       scheduledStart: new Date('2026-03-08T00:00:00Z'),
     });

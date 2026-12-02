@@ -67,6 +67,7 @@ enum NotificationType {
   NEW_MESSAGE
   ADMIN_REVIEW_REQUIRED
   FORMAT_SWITCH
+  ATTENDANCE_REVIEW_RESOLVED
 }
 
 enum PolicyType {
@@ -128,22 +129,24 @@ enum UserAccountStatus {
 // ─────────────────────────────────────────────────────────────
 
 model User {
-  filedComplaints              ComplaintReport[] @relation("ComplaintReporter")
-  resolvedComplaints           ComplaintReport[] @relation("ComplaintResolver")
-  id                           String            @id @default(uuid())
+  sessionJoins                 SessionJoin[]
+  attendanceReports            AttendanceReport[] @relation("AttendanceReporter")
+  filedComplaints              ComplaintReport[]  @relation("ComplaintReporter")
+  resolvedComplaints           ComplaintReport[]  @relation("ComplaintResolver")
+  id                           String             @id @default(uuid())
   name                         String?
   role                         UserRole
-  email                        String?           @unique
-  phone                        String?           @unique
+  email                        String?            @unique
+  phone                        String?            @unique
   passwordHash                 String
   emailVerifiedAt              DateTime?
   phoneVerifiedAt              DateTime?
   preferredNotificationChannel NotifChannel?
   termsAcceptedAt              DateTime
-  failedLoginCount             Int               @default(0)
-  status                       UserAccountStatus @default(ACTIVE)
-  createdAt                    DateTime          @default(now())
-  updatedAt                    DateTime          @updatedAt
+  failedLoginCount             Int                @default(0)
+  status                       UserAccountStatus  @default(ACTIVE)
+  createdAt                    DateTime           @default(now())
+  updatedAt                    DateTime           @updatedAt
 
   // 1:1 profile rows — at most one populated per User, determined by
   // `role` at registration and never changed afterward (Doc 04 §4.2.1).
@@ -624,6 +627,13 @@ enum RescheduleClassification {
   SAME_DAY_MISS
 }
 
+enum RescheduleStatus {
+  APPLIED
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+}
+
 enum MissCause {
   TUTOR
   STUDENT
@@ -643,19 +653,33 @@ enum MaterialFileType {
 }
 
 model ScheduledSession {
-  complaints         ComplaintReport[]
-  id                 String                @id @default(uuid())
-  cohortId           String
-  scheduledStart     DateTime
-  scheduledEnd       DateTime
-  jitsiLinkUrl       String?
-  jitsiLinkSentAt    DateTime?
-  status             SessionStatus         @default(SCHEDULED)
-  isMakeup           Boolean               @default(false)
-  makeupForSessionId String?
-  recordingStatus    RecordingUploadStatus @default(PENDING)
-  createdAt          DateTime              @default(now())
-  updatedAt          DateTime              @updatedAt
+  attendanceState         AttendanceState       @default(OPEN)
+  attendancePromptedAt    DateTime?
+  attendanceRemindedAt    DateTime?
+  attendanceResolvedAt    DateTime?
+  attendanceResolvedBy    String?
+  attendanceResolution    String?
+  attendanceReviewReason  String?
+  actualDurationMinutes   Int?
+  attendanceDisputedAt    DateTime?
+  attendanceDisputedById  String?
+  attendanceDisputeReason String?
+  joins                   SessionJoin[]
+  attendanceReports       AttendanceReport[]
+  attendanceAudit         AttendanceAuditLog[]
+  complaints              ComplaintReport[]
+  id                      String                @id @default(uuid())
+  cohortId                String
+  scheduledStart          DateTime
+  scheduledEnd            DateTime
+  jitsiLinkUrl            String?
+  jitsiLinkSentAt         DateTime?
+  status                  SessionStatus         @default(SCHEDULED)
+  isMakeup                Boolean               @default(false)
+  makeupForSessionId      String?
+  recordingStatus         RecordingUploadStatus @default(PENDING)
+  createdAt               DateTime              @default(now())
+  updatedAt               DateTime              @updatedAt
 
   cohort           Cohort             @relation(fields: [cohortId], references: [id])
   makeupForSession ScheduledSession?  @relation("MakeupSession", fields: [makeupForSessionId], references: [id])
@@ -665,6 +689,8 @@ model ScheduledSession {
   sessionMiss        SessionMiss?        @relation("MissedSession")
   recording          Recording?
   tutorEarning       TutorEarning?
+
+  @@index([attendanceState, scheduledEnd])
 }
 
 model RescheduleRequest {
@@ -675,6 +701,9 @@ model RescheduleRequest {
   noticeHours       Decimal
   classification    RescheduleClassification
   createdAt         DateTime                 @default(now())
+  status            RescheduleStatus         @default(APPLIED)
+  reviewedById      String?
+  reviewedAt        DateTime?
 
   session     ScheduledSession @relation(fields: [sessionId], references: [id])
   requestedBy User             @relation(fields: [requestedById], references: [id])
@@ -1076,6 +1105,71 @@ model ComplaintReport {
   cohort     Cohort?           @relation(fields: [relatedCohortId], references: [id])
   session    ScheduledSession? @relation(fields: [relatedSessionId], references: [id])
   payment    Payment?          @relation(fields: [relatedPaymentId], references: [id])
+}
+
+enum AttendanceState {
+  OPEN
+  RESOLVED
+  NEEDS_REVIEW
+  UNRESOLVED
+}
+
+enum AttendanceAnswer {
+  HELD
+  NOT_HELD
+  TECHNICAL
+  PRESENT
+  ABSENT
+  ATTENDED
+  TUTOR_NO_SHOW
+  MISSED
+}
+
+model SessionJoin {
+  id        String   @id @default(uuid())
+  sessionId String
+  userId    String
+  joinedAt  DateTime @default(now())
+  linkUsed  String
+
+  session ScheduledSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    User             @relation(fields: [userId], references: [id])
+
+  @@index([sessionId, userId])
+}
+
+model AttendanceReport {
+  id              String           @id @default(uuid())
+  sessionId       String
+  reporterId      String
+  studentId       String?
+  answer          AttendanceAnswer
+  durationMinutes Int?
+  reason          String?
+  lockedAt        DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  session  ScheduledSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  reporter User             @relation("AttendanceReporter", fields: [reporterId], references: [id])
+
+  @@index([sessionId])
+  @@index([sessionId, reporterId, studentId])
+}
+
+model AttendanceAuditLog {
+  id        String   @id @default(uuid())
+  sessionId String
+  actorId   String?
+  action    String
+  fromState String?
+  toState   String?
+  note      String?
+  createdAt DateTime @default(now())
+
+  session ScheduledSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
 }
 
 model AssessmentQuiz {

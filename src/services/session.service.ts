@@ -1,4 +1,4 @@
-﻿import { prisma } from '../config/db.js';
+import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { assertAccountStatusAllowsAccess } from './studentProfile.service.js';
 
@@ -27,42 +27,27 @@ export async function generateSessionsForCohort(cohortId: string): Promise<{ cre
     return { created: 0 };
   }
 
-  // To map the slots correctly, we need to generate dates
-  // For each recurring slot, we create 4 sessions spaced by 7 days.
-  const sessionsToCreate = [];
+  // Slots store a fixed anchor date; roll each one forward to its first occurrence
+  // after now (UTC), then add plain 7-day UTC steps.
+  const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const sessionsToCreate: Array<{
+    cohortId: string;
+    scheduledStart: Date;
+    scheduledEnd: Date;
+    status: 'SCHEDULED';
+  }> = [];
   for (const slot of recurringSlots) {
+    const anchorStart = new Date(slot.startTime).getTime();
+    const anchorEnd = new Date(slot.endTime).getTime();
+    if (Number.isNaN(anchorStart) || Number.isNaN(anchorEnd)) continue;
+    const weeksToSkip = anchorStart > now ? 0 : Math.ceil((now - anchorStart) / WEEK_MS);
     for (let week = 0; week < 4; week++) {
-      const start = new Date(slot.startTime);
-      const end = new Date(slot.endTime);
-
-      const shiftDate = (date: Date, w: number) => {
-        if (isNaN(date.getTime())) return new Date(date);
-        if (w === 0) return new Date(date);
-        const options: Intl.DateTimeFormatOptions = {
-          timeZone: 'America/New_York',
-          hour: 'numeric',
-          hourCycle: 'h23',
-        };
-        const getNYHour = (d: Date) =>
-          parseInt(new Intl.DateTimeFormat('en-US', options).format(d), 10);
-
-        const targetHour = getNYHour(date);
-        const nextDate = new Date(date.getTime() + w * 7 * 24 * 60 * 60 * 1000);
-        const newHour = getNYHour(nextDate);
-
-        if (newHour !== targetHour) {
-          let diff = newHour - targetHour;
-          if (diff > 12) diff -= 24;
-          if (diff < -12) diff += 24;
-          nextDate.setTime(nextDate.getTime() - diff * 60 * 60 * 1000);
-        }
-        return nextDate;
-      };
-
+      const offset = (weeksToSkip + week) * WEEK_MS;
       sessionsToCreate.push({
         cohortId,
-        scheduledStart: shiftDate(start, week),
-        scheduledEnd: shiftDate(end, week),
+        scheduledStart: new Date(anchorStart + offset),
+        scheduledEnd: new Date(anchorEnd + offset),
         status: 'SCHEDULED' as const,
       });
     }
@@ -75,6 +60,9 @@ export async function generateSessionsForCohort(cohortId: string): Promise<{ cre
   return { created: result.count };
 }
 
+/** Minutes before the start from which the tutor may add or change the Jitsi link. */
+export const LINK_WINDOW_MINUTES = 30;
+
 export async function provideJitsiLink(tutorId: string, sessionId: string, jitsiLinkUrl: string) {
   const session = await prisma.scheduledSession.findUnique({
     where: { id: sessionId },
@@ -82,22 +70,47 @@ export async function provideJitsiLink(tutorId: string, sessionId: string, jitsi
   });
   if (!session) throw new ApiError(404, 'Session not found');
 
-  // ScheduledSession has no tutorId column â€” the owning tutor is the cohort's tutor.
+  // ScheduledSession has no tutorId column — the owning tutor is the cohort's tutor.
   const ownerTutorId = (session as any).tutorId ?? (session as any).cohort?.tutorId;
   if (ownerTutorId && ownerTutorId !== tutorId) {
     throw new ApiError(403, 'Not authorized to provide a link for this session');
   }
 
+  if (!['SCHEDULED', 'RESCHEDULED'].includes(session.status)) {
+    throw new ApiError(400, 'A link can only be added to an upcoming class');
+  }
+
   const now = new Date();
   const diffMinutes = (session.scheduledStart.getTime() - now.getTime()) / (1000 * 60);
-  const providedLateNotice = diffMinutes < 30;
+  const started = diffMinutes <= 0;
+
+  // The link can only be added or changed from LINK_WINDOW_MINUTES before the start.
+  if (diffMinutes > LINK_WINDOW_MINUTES) {
+    throw new ApiError(
+      400,
+      `You can add the link from ${LINK_WINDOW_MINUTES} minutes before the class starts`,
+    );
+  }
+  if (started) {
+    // Once the class has started an existing link is final; a missing link may still be added.
+    if (session.jitsiLinkUrl) {
+      throw new ApiError(
+        409,
+        'The class has already started, so the link can no longer be changed',
+      );
+    }
+    if (session.scheduledEnd && now >= session.scheduledEnd) {
+      throw new ApiError(400, 'This class has already ended');
+    }
+  }
+  const providedLateNotice = started;
 
   const updated = await prisma.scheduledSession.update({
     where: { id: sessionId },
     data: {
       jitsiLinkUrl,
       jitsiLinkSentAt: now,
-      // providedLateNotice is not a column â€” it is derived and returned below only.
+      // providedLateNotice is not a column — it is derived and returned below only.
     },
   });
 
@@ -149,29 +162,121 @@ export async function markCompleted(tutorId: string, sessionId: string) {
     throw new ApiError(409, "This session's status cannot be changed");
   }
 
+  // A class can only be completed after it has ended, and only if a link was delivered.
+  if (session.scheduledEnd && new Date() < session.scheduledEnd) {
+    throw new ApiError(400, 'The class has not ended yet');
+  }
+  if (!session.jitsiLinkUrl) {
+    throw new ApiError(400, "A class without a link can't be marked completed");
+  }
+
   return prisma.scheduledSession.update({
     where: { id: sessionId },
     data: { status: 'COMPLETED' },
   });
 }
 
-export async function listMySessions(callerId: string, callerRole: string, options?: any) {
-  let cohortIds: string[] = [];
-  if (callerRole === 'STUDENT') {
-    const memberships = await prisma.cohortMembership.findMany({ where: { studentId: callerId } });
-    cohortIds = memberships.map((m) => m.cohortId);
-  } else if (callerRole === 'TUTOR') {
-    const cohorts = await prisma.cohort.findMany({
-      where: { tutorId: callerId },
-      select: { id: true },
+const UPCOMING_STATUSES = ['SCHEDULED', 'RESCHEDULED', 'PAYMENT_PAUSE_RESCHEDULED'];
+const ALL_STATUSES = [...UPCOMING_STATUSES, 'COMPLETED', 'MISSED', 'CANCELLED'];
+
+// A membership counts as "in the class" once the first payment set its billing anchor
+// and it has not ended. Unpaid or ended members must not see sessions or the Jitsi link.
+const PAID_MEMBERSHIP = {
+  billingCycleAnchorDate: { not: null },
+  status: { not: 'ENDED' },
+} as const;
+
+function toPositiveInt(value: unknown, fallback: number, max: number): number {
+  const n = Number.parseInt(String(value ?? ''), 10);
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(n, max);
+}
+
+/**
+ * GET /sessions. Sessions belong to a cohort, so every paid member of a 1-to-3 / 1-to-5
+ * cohort sees the same rows. Without options it lists every session of the caller's classes.
+ * `upcoming=true` keeps sessions that have not ended and are still on the calendar,
+ * soonest first. `status` filters by one status. Paging is applied after the query
+ * (a cohort has only a handful of sessions per cycle).
+ *  - Student: sessions of their paid, not-ended memberships.
+ *  - Parent: `studentId` is required and the guardian link must be ACTIVE.
+ *  - Tutor: sessions of their own cohorts.
+ *  - Admin: all sessions.
+ */
+export async function listMySessions(callerId: string, callerRole: string, options: any = {}) {
+  const where: any = {};
+
+  if (callerRole === 'STUDENT' || callerRole === 'PARENT') {
+    let studentId = callerId;
+    if (callerRole === 'PARENT') {
+      if (!options.studentId) throw new ApiError(400, 'studentId is required for parents');
+      const parent = await prisma.parentProfile.findUnique({ where: { userId: callerId } });
+      const relationship = parent
+        ? await prisma.parentStudentRelationship.findFirst({
+            where: { parentId: parent.id, studentId: options.studentId, status: 'ACTIVE' },
+          })
+        : null;
+      if (!relationship) throw new ApiError(403, "Not authorized to view this student's sessions");
+      studentId = options.studentId;
+    }
+    await assertAccountStatusAllowsAccess(studentId);
+    const memberships = await prisma.cohortMembership.findMany({
+      where: { studentId, ...PAID_MEMBERSHIP },
     });
-    cohortIds = cohorts.map((cohort) => cohort.id);
+    where.cohortId = { in: memberships.map((m) => m.cohortId) };
+  } else if (callerRole === 'TUTOR') {
+    where.cohort = { tutorId: callerId };
   }
-  const sessions = await prisma.scheduledSession.findMany({
-    where: { cohortId: { in: cohortIds } },
+  // ADMIN: no scope, all sessions.
+
+  if (String(options.upcoming) === 'true') {
+    where.scheduledEnd = { gte: new Date() };
+    where.status = { in: UPCOMING_STATUSES };
+  } else if (options.status) {
+    if (!ALL_STATUSES.includes(String(options.status))) {
+      throw new ApiError(400, 'Invalid session status');
+    }
+    where.status = options.status;
+  }
+
+  const rows = await prisma.scheduledSession.findMany({
+    where,
     orderBy: { scheduledStart: 'asc' },
+    include: {
+      rescheduleRequests: {
+        where: { status: 'PENDING_REVIEW' },
+        select: { id: true, requestedNewStart: true },
+        take: 1,
+      },
+      cohort: {
+        select: {
+          format: true,
+          subject: { select: { name: true } },
+          tutor: { select: { user: { select: { name: true } } } },
+          memberships: { where: PAID_MEMBERSHIP, select: { id: true } },
+        },
+      },
+    },
   });
-  return { sessions };
+
+  const all = rows.map(({ cohort, rescheduleRequests, ...session }: any) => ({
+    ...session,
+    pendingReschedule: rescheduleRequests?.[0] ?? null,
+    subjectName: cohort?.subject?.name ?? null,
+    tutorName: cohort?.tutor?.user?.name ?? null,
+    format: cohort?.format ?? null,
+    // A head count only: other students' identities are never exposed (FR-SP-030).
+    memberCount: cohort?.memberships?.length ?? null,
+  }));
+
+  const page = toPositiveInt(options.page, 1, 1_000_000);
+  const limit = toPositiveInt(options.limit, 20, 100);
+  return {
+    sessions: all.slice((page - 1) * limit, page * limit),
+    page,
+    limit,
+    total: all.length,
+  };
 }
 
 export async function getSession(callerId: string, callerRole: string, sessionId: string) {

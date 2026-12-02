@@ -14,6 +14,13 @@ export async function uploadRecording(tutorId: string, sessionId: string, buffer
   });
   if (!session) throw new ApiError(404, 'Session not found');
 
+  if (!session.jitsiLinkUrl) {
+    throw new ApiError(400, "A class without a link can't have a recording");
+  }
+  if (session.scheduledStart && new Date() < session.scheduledStart) {
+    throw new ApiError(400, 'The class has not started yet');
+  }
+
   const actualTutorId = session.cohort?.tutorId || (session as any).tutorId;
   if (actualTutorId !== tutorId) {
     throw new ApiError(403, 'Not authorized to upload a recording for this session');
