@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/config/db.js', () => ({
   prisma: {
-    scheduledSession: { update: vi.fn() },
+    scheduledSession: { findFirst: vi.fn(), update: vi.fn() },
+    cohortMembership: { findMany: vi.fn() },
     rescheduleRequest: { findUnique: vi.fn(), update: vi.fn() },
     $transaction: vi.fn(async (ops: Promise<unknown>[]) => Promise.all(ops)),
   },
@@ -24,6 +25,8 @@ function pending(over: Record<string, unknown> = {}) {
     requestedNewStart: future(48),
     session: {
       id: 's1',
+      cohortId: 'cohort-1',
+      cohort: { tutorId: 'tutor-1' },
       status: 'SCHEDULED',
       scheduledStart: future(24),
       scheduledEnd: future(26),
@@ -33,7 +36,11 @@ function pending(over: Record<string, unknown> = {}) {
 }
 
 describe('reviewReschedule', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.cohortMembership.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.scheduledSession.findFirst).mockResolvedValue(null);
+  });
 
   it('approve moves the session, keeps the class length and marks APPROVED', async () => {
     (prisma.rescheduleRequest.findUnique as any).mockResolvedValue(pending());

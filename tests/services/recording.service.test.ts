@@ -80,7 +80,8 @@ describe('uploadRecording', () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
       cohortId: COHORT_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
+      jitsiLinkUrl: 'https://meet.jit.si/test-class',
     });
     (prisma.cohortMembership.findMany as any).mockResolvedValue([
       { id: 'membership-1', cohortId: COHORT_ID, studentId: 'student-1', status: 'ACTIVE' },
@@ -103,7 +104,8 @@ describe('uploadRecording', () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
       cohortId: COHORT_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
+      jitsiLinkUrl: 'https://meet.jit.si/test-class',
     });
     (prisma.cohortMembership.findMany as any).mockResolvedValue([
       { id: 'membership-1', cohortId: COHORT_ID, studentId: 'student-1', status: 'ACTIVE' },
@@ -121,7 +123,8 @@ describe('uploadRecording', () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
       cohortId: COHORT_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
+      jitsiLinkUrl: 'https://meet.jit.si/test-class',
     });
     (prisma.cohortMembership.findMany as any).mockResolvedValue([
       { id: 'm1', cohortId: COHORT_ID, studentId: 's1', status: 'ACTIVE' },
@@ -143,7 +146,8 @@ describe('uploadRecording', () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
       cohortId: COHORT_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
+      jitsiLinkUrl: 'https://meet.jit.si/test-class',
     });
     (prisma.cohortMembership.findMany as any).mockResolvedValue([
       { id: 'm1', cohortId: COHORT_ID, studentId: 's1', status: 'ACTIVE' },
@@ -162,7 +166,8 @@ describe('uploadRecording', () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: 'session-2',
       cohortId: COHORT_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
+      jitsiLinkUrl: 'https://meet.jit.si/test-class',
     });
     (prisma.cohortMembership.findMany as any).mockResolvedValue([
       { id: 'm1', cohortId: COHORT_ID, studentId: 's1', status: 'ACTIVE' },
@@ -181,7 +186,8 @@ describe('uploadRecording', () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
       cohortId: COHORT_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
+      jitsiLinkUrl: 'https://meet.jit.si/test-class',
     });
 
     await expect(
@@ -196,7 +202,8 @@ describe('uploadRecording', () => {
     (prisma.scheduledSession.findUnique as any).mockResolvedValue({
       id: SESSION_ID,
       cohortId: COHORT_ID,
-      tutorId: TUTOR_ID,
+      cohort: { tutorId: TUTOR_ID },
+      jitsiLinkUrl: 'https://meet.jit.si/test-class',
     });
     (prisma.cohortMembership.findMany as any).mockResolvedValue([
       { id: 'm1', cohortId: COHORT_ID, studentId: 's1', status: 'ACTIVE' },
