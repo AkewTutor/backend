@@ -1,5 +1,6 @@
-﻿import { prisma } from '../config/db.js';
+import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
+import { evaluateTutorBadges } from './badgeEngine.js';
 import { getConsentStatus } from './recordingConsent.service.js';
 import {
   upload,
@@ -45,7 +46,7 @@ export async function uploadRecording(tutorId: string, sessionId: string, buffer
 
   const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
 
-  return prisma.recording.create({
+  const recording = await prisma.recording.create({
     data: {
       sessionId,
       storageKey: uploadResult.storageKey,
@@ -55,6 +56,8 @@ export async function uploadRecording(tutorId: string, sessionId: string, buffer
       fileSizeBytes: buffer.length,
     },
   });
+  await evaluateTutorBadges(tutorId);
+  return recording;
 }
 
 export async function getSignedUrl(callerId: string, recordingId: string) {

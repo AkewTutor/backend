@@ -1,6 +1,7 @@
 import { prisma } from '../config/db.js';
 import { updateStreakOnActivity } from './streak.service.js';
 import ApiError from '../utils/ApiError.js';
+import { evaluateStudentBadges } from './badgeEngine.js';
 import { XPReason } from '@prisma/client';
 
 export async function awardXP(studentId: string, amount: number | undefined, reason: XPReason) {
@@ -44,6 +45,8 @@ export async function awardXP(studentId: string, amount: number | undefined, rea
   if (reason !== 'OTHER') {
     await updateStreakOnActivity(studentId, new Date().toISOString());
   }
+
+  await evaluateStudentBadges(studentId);
 
   return entry;
 }

@@ -1,5 +1,6 @@
 import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
+import { evaluateTutorBadges } from './badgeEngine.js';
 import {
   upload as storageUpload,
   getSignedUrl as storageGetSignedUrl,
@@ -99,7 +100,7 @@ export async function uploadMaterial(
     detected.contentType,
   );
 
-  return prisma.libraryMaterial.create({
+  const material = await prisma.libraryMaterial.create({
     data: {
       cohortId,
       uploadedByTutorId: tutorId,
@@ -108,6 +109,8 @@ export async function uploadMaterial(
       fileUrl: storageKey,
     },
   });
+  await evaluateTutorBadges(tutorId);
+  return material;
 }
 /**
  * callerId is the role's profile id (StudentProfile / TutorProfile / ParentProfile);

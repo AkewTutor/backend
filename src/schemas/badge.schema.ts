@@ -11,8 +11,10 @@ export const createBadgeSchema = z.object({
 });
 
 export const updateBadgeSchema = z.object({
-  body: z.object({
-    isActive: z.boolean().optional(),
-    criteriaDescription: z.string().min(1).optional(),
-  }),
+  // Badges are built in: an admin can only activate or deactivate them.
+  body: z
+    .object({
+      isActive: z.boolean(),
+    })
+    .strict(),
 });

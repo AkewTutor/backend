@@ -1,5 +1,6 @@
 import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
+import { evaluateStudentBadges } from './badgeEngine.js';
 
 interface QuizOption {
   text: string;
@@ -250,6 +251,7 @@ export async function submitAttempt(studentId: string, quizId: string, answers: 
       total: questions.length,
     },
   });
+  await evaluateStudentBadges(membership.studentId);
   return {
     id: attempt.id,
     score: attempt.score,

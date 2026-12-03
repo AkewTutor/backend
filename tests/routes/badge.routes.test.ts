@@ -76,40 +76,30 @@ describe('badge.routes.ts', () => {
     }
   });
 
-  it('adminCreate validates body — a missing name is rejected before the controller runs', async () => {
-    const res = await request(app)
-      .post('/api/v1/admin/badges')
-      .set('Authorization', 'Bearer admin-token')
-      .send({ description: '...', category: 'STUDENT', criteriaDescription: '...' });
-
-    expect(res.status).toBe(400);
-    expect(badgeService.createBadge).not.toHaveBeenCalled();
-  });
-
-  it('adminCreate validates body — an invalid category is rejected before the controller runs', async () => {
-    const res = await request(app)
-      .post('/api/v1/admin/badges')
-      .set('Authorization', 'Bearer admin-token')
-      .send({ name: 'x', description: '...', category: 'ADMIN', criteriaDescription: '...' });
-
-    expect(res.status).toBe(400);
-    expect(badgeService.createBadge).not.toHaveBeenCalled();
-  });
-
-  it('adminCreate succeeds with a valid Admin-submitted body', async () => {
+  it('admins cannot create badges: POST /admin/badges is not a route (badges are built in)', async () => {
     const res = await request(app)
       .post('/api/v1/admin/badges')
       .set('Authorization', 'Bearer admin-token')
       .send({
-        name: 'Quarter Champion',
+        name: 'Custom',
         description: '...',
         category: 'STUDENT',
-        criteriaDescription: 'Reach a 90-day streak',
+        criteriaDescription: '...',
       });
 
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(404);
+    expect(badgeService.createBadge).not.toHaveBeenCalled();
   });
 
+  it('adminAdjust (PATCH) rejects edits to anything but isActive', async () => {
+    const res = await request(app)
+      .patch('/api/v1/admin/badges/badge-1')
+      .set('Authorization', 'Bearer admin-token')
+      .send({ criteriaDescription: 'new text' });
+
+    expect(res.status).toBe(400);
+    expect(badgeService.adminManageBadges).not.toHaveBeenCalled();
+  });
   it('adminAdjust (PATCH) succeeds with a valid Admin token', async () => {
     (badgeService.adminManageBadges as any).mockResolvedValue({ id: 'badge-1', isActive: false });
 
