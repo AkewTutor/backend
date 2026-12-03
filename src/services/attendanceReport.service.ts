@@ -3,6 +3,7 @@ import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { recordStudentCausedMiss, recordTutorCausedMiss } from './sessionMiss.service.js';
 import { dispatchNotification } from './notification.service.js';
+import { evaluateBadgesForCohort } from './badgeEngine.js';
 import {
   resolveAttendance,
   type Outcome,
@@ -346,6 +347,7 @@ async function applyOutcome(s: LoadedSession, outcome: Outcome, actor: string, n
 /** Miss record (with its free make-up for a tutor miss) and notices. Failures go to the audit log. */
 async function applyConsequences(s: LoadedSession, o: Extract<Outcome, { kind: 'RESOLVED' }>) {
   try {
+    await evaluateBadgesForCohort(s.cohortId);
     if (o.fault !== 'NONE') {
       const existing = await prisma.sessionMiss.findUnique({ where: { sessionId: s.id } });
       if (!existing) {
