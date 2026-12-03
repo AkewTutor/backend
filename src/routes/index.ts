@@ -80,11 +80,13 @@ router.use('/library', libraryRouter);
 router.use('/admin/library', adminLibraryRouter);
 
 // ── gamification-engagement ────────────────────────────────────────
-router.use('/gamification', gamificationXPRouter);
 router.use('/admin/students', adminXPRouter);
 router.use('/gamification/badges', gamificationBadgeRouter);
 router.use('/admin/badges', adminBadgeRouter);
 router.use('/gamification/challenges', gamificationChallengeRouter);
+// XP router applies a STUDENT/PARENT guard to everything under /gamification, so it must be
+// mounted after the badge and challenge routers or tutors can never reach /badges/me.
+router.use('/gamification', gamificationXPRouter);
 router.use('/admin/challenges', adminChallengeRouter);
 
 // ── payments-earnings ─────────────────────────────────────────────
