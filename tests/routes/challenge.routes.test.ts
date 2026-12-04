@@ -1,7 +1,7 @@
-/**
+﻿/**
  * tests/routes/challenge.routes.test.ts
  *
- * Journey step 6.13. Spec: `09-6-gamification-engagement.md` §9.9.
+ * Challenges are built in: admins can list them and activate/deactivate only.
  * OWASP: A01:2021 – Broken Access Control.
  */
 
@@ -12,6 +12,12 @@ vi.mock('../../src/services/challenge.service.js', () => ({
   listActiveChallenges: vi.fn(),
   createChallenge: vi.fn(),
   getMyProgress: vi.fn(),
+  adminListChallenges: vi.fn(),
+  setChallengeActive: vi.fn(),
+}));
+
+vi.mock('../../src/utils/profileIds.js', () => ({
+  resolveGamificationCallerId: vi.fn(async (user: { id: string }) => user.id),
 }));
 
 vi.mock('../../src/utils/jwt.js', () => ({
@@ -27,32 +33,19 @@ vi.mock('../../src/utils/jwt.js', () => ({
 import * as challengeService from '../../src/services/challenge.service.js';
 import app from '../../src/app.js';
 
-const VALID_BODY = {
-  title: 'Complete 3 assessments this week',
-  description: '...',
-  period: 'WEEKLY',
-  startsAt: '2026-09-01T00:00:00Z',
-  endsAt: '2026-09-07T23:59:59Z',
-  targetValue: 3,
-};
-
 describe('challenge.routes.ts', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     (challengeService.listActiveChallenges as any).mockResolvedValue([]);
     (challengeService.getMyProgress as any).mockResolvedValue({ progress: [] });
-    (challengeService.createChallenge as any).mockResolvedValue({
-      id: 'challenge-1',
-      title: VALID_BODY.title,
-      period: VALID_BODY.period,
-    });
+    (challengeService.adminListChallenges as any).mockResolvedValue({ challenges: [] });
+    (challengeService.setChallengeActive as any).mockResolvedValue({ id: 'c1', isActive: false });
   });
 
   it('GET /gamification/challenges succeeds with a Student token', async () => {
     const res = await request(app)
       .get('/api/v1/gamification/challenges')
       .set('Authorization', 'Bearer student-token');
-
     expect(res.status).toBe(200);
   });
 
@@ -60,37 +53,49 @@ describe('challenge.routes.ts', () => {
     const res = await request(app)
       .get('/api/v1/gamification/challenges/me')
       .set('Authorization', 'Bearer student-token');
-
     expect(res.status).toBe(200);
   });
 
-  it('adminCreate requires Admin — 401 with no token, then 403 with a Tutor token', async () => {
-    const noToken = await request(app).post('/api/v1/admin/challenges').send(VALID_BODY);
-    const tutorToken = await request(app)
-      .post('/api/v1/admin/challenges')
-      .set('Authorization', 'Bearer tutor-token')
-      .send(VALID_BODY);
-
+  it('GET /admin/challenges requires Admin — 401 with no token, 403 with a Tutor token, 200 as Admin', async () => {
+    const noToken = await request(app).get('/api/v1/admin/challenges');
+    const tutor = await request(app)
+      .get('/api/v1/admin/challenges')
+      .set('Authorization', 'Bearer tutor-token');
+    const admin = await request(app)
+      .get('/api/v1/admin/challenges')
+      .set('Authorization', 'Bearer admin-token');
     expect(noToken.status).toBe(401);
-    expect(tutorToken.status).toBe(403);
+    expect(tutor.status).toBe(403);
+    expect(admin.status).toBe(200);
   });
 
-  it('adminCreate validates body — endsAt before startsAt is rejected before the controller runs', async () => {
+  it('PATCH /admin/challenges/:id accepts only { isActive } for an Admin', async () => {
+    const ok = await request(app)
+      .patch('/api/v1/admin/challenges/c1')
+      .set('Authorization', 'Bearer admin-token')
+      .send({ isActive: false });
+    const extra = await request(app)
+      .patch('/api/v1/admin/challenges/c1')
+      .set('Authorization', 'Bearer admin-token')
+      .send({ isActive: false, title: 'Renamed' });
+    expect(ok.status).toBe(200);
+    expect(challengeService.setChallengeActive).toHaveBeenCalledWith('c1', false);
+    expect(extra.status).toBe(400);
+  });
+
+  it('PATCH /admin/challenges/:id requires Admin', async () => {
+    const tutor = await request(app)
+      .patch('/api/v1/admin/challenges/c1')
+      .set('Authorization', 'Bearer tutor-token')
+      .send({ isActive: false });
+    expect(tutor.status).toBe(403);
+  });
+
+  it('POST /admin/challenges no longer exists (challenges are built in)', async () => {
     const res = await request(app)
       .post('/api/v1/admin/challenges')
       .set('Authorization', 'Bearer admin-token')
-      .send({ ...VALID_BODY, startsAt: '2026-09-10T00:00:00Z', endsAt: '2026-09-01T00:00:00Z' });
-
-    expect(res.status).toBe(400);
-    expect(challengeService.createChallenge).not.toHaveBeenCalled();
-  });
-
-  it('adminCreate succeeds with a valid Admin-submitted body', async () => {
-    const res = await request(app)
-      .post('/api/v1/admin/challenges')
-      .set('Authorization', 'Bearer admin-token')
-      .send(VALID_BODY);
-
-    expect(res.status).toBe(201);
+      .send({ title: 'x' });
+    expect(res.status).toBe(404);
   });
 });

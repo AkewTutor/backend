@@ -1,3 +1,4 @@
+import { awardQuizXPIfFirst } from './autoXp.service.js';
 import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { evaluateStudentBadges } from './badgeEngine.js';
@@ -251,7 +252,7 @@ export async function submitAttempt(studentId: string, quizId: string, answers: 
       total: questions.length,
     },
   });
-  await evaluateStudentBadges(membership.studentId);
+  await awardQuizXPIfFirst(membership.studentId, quizId, membership.id, attempt.id);
   return {
     id: attempt.id,
     score: attempt.score,

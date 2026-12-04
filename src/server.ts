@@ -4,6 +4,7 @@ import { env } from './config/env.js';
 import { prisma } from './config/db.js';
 import logger from './utils/logger.js';
 import { ensureBadgeCatalog } from './services/badgeEngine.js';
+import { ensureChallengeCatalog } from './services/challengeCatalog.js';
 
 let server: Server;
 
@@ -107,6 +108,7 @@ const startServer = async () => {
     await prisma.$connect();
     logger.info('Database connections established successfully');
     await ensureBadgeCatalog().catch((e) => logger.error(e, 'Badge catalog sync failed'));
+    await ensureChallengeCatalog().catch((e) => logger.error(e, 'Challenge catalog sync failed'));
 
     // Capture the running listener state instance
     server = app.listen(env.PORT, () => {

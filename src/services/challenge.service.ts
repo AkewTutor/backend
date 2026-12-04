@@ -1,3 +1,8 @@
+import {
+  CHALLENGE_CATALOG,
+  ensureChallengeCatalog,
+  syncStudentChallengeProgress,
+} from './challengeCatalog.js';
 import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { HTTP_STATUS } from '../constants/index.js';
@@ -16,9 +21,11 @@ export const createChallenge = async (data: any, adminId: string) => {
 };
 
 export const listActiveChallenges = async () => {
+  await ensureChallengeCatalog().catch(() => undefined);
   const now = new Date();
   return await prisma.challenge.findMany({
     where: {
+      isActive: true,
       startsAt: { lte: now },
       endsAt: { gte: now },
     },
@@ -78,9 +85,39 @@ export const getMyProgress = async (
   }
 
   return {
-    progress: await prisma.challengeProgress.findMany({
+    progress: await syncAndFind(studentId, {
       where: { studentId },
       include: { challenge: true },
     }),
   };
+};
+
+const syncAndFind = async (
+  studentId: string,
+  args: Parameters<typeof prisma.challengeProgress.findMany>[0],
+) => {
+  await syncStudentChallengeProgress(studentId);
+  return prisma.challengeProgress.findMany(args);
+};
+
+export const adminListChallenges = async () => {
+  await ensureChallengeCatalog().catch(() => undefined);
+  const now = new Date();
+  const challenges = await prisma.challenge.findMany({
+    where: {
+      title: { in: CHALLENGE_CATALOG.map((d) => d.title) },
+      startsAt: { lte: now },
+      endsAt: { gte: now },
+    },
+    orderBy: [{ period: 'asc' }, { title: 'asc' }],
+  });
+  return { challenges };
+};
+
+// Toggles every instance of the built-in challenge so future periods follow the same state.
+export const setChallengeActive = async (challengeId: string, isActive: boolean) => {
+  const challenge = await prisma.challenge.findUnique({ where: { id: challengeId } });
+  if (!challenge) throw new ApiError(404, 'Challenge not found');
+  await prisma.challenge.updateMany({ where: { title: challenge.title }, data: { isActive } });
+  return { ...challenge, isActive };
 };

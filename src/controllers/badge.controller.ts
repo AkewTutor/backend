@@ -57,3 +57,16 @@ export const adminAdjust = async (req: Request, res: Response, next: NextFunctio
     next(error);
   }
 };
+
+export const listBadgeCatalog = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const user = (req as any).user;
+    const callerId = await resolveGamificationCallerId(user);
+    const studentId = req.query.studentId as string | undefined;
+
+    const result = await badgeService.listBadgeCatalog(callerId, user.role, studentId);
+    res.status(HTTP_STATUS.OK).json(new SuccessResponse(HTTP_STATUS.OK, 'OK', result));
+  } catch (error) {
+    next(error);
+  }
+};

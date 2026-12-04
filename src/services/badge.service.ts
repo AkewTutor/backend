@@ -113,7 +113,7 @@ export const listMyBadges = async (
   if (callerRole === 'STUDENT') {
     return {
       badges: await prisma.studentBadge.findMany({
-        where: { studentId: callerId },
+        where: { studentId: callerId, badge: { isActive: true } },
         include: { badge: true },
       }),
     };
@@ -135,7 +135,7 @@ export const listMyBadges = async (
 
     return {
       badges: await prisma.studentBadge.findMany({
-        where: { studentId: targetStudentId },
+        where: { studentId: targetStudentId, badge: { isActive: true } },
         include: { badge: true },
       }),
     };
@@ -144,11 +144,37 @@ export const listMyBadges = async (
   if (callerRole === 'TUTOR') {
     return {
       badges: await prisma.tutorBadge.findMany({
-        where: { tutorId: callerId },
+        where: { tutorId: callerId, badge: { isActive: true } },
         include: { badge: true },
       }),
     };
   }
 
   throw new ApiError(HTTP_STATUS.FORBIDDEN, 'Invalid role for badges');
+};
+
+// Every active badge for the caller's side (student or tutor) with an earned flag, for the locked/unlocked view.
+export const listBadgeCatalog = async (
+  callerId: string,
+  callerRole: string,
+  targetStudentId?: string,
+) => {
+  const mine = await listMyBadges(callerId, callerRole, targetStudentId);
+  const earned = new Map<string, Date>(
+    (mine.badges as Array<{ badgeId: string; earnedAt: Date }>).map((b) => [b.badgeId, b.earnedAt]),
+  );
+  const all = await prisma.badge.findMany({
+    where: { isActive: true, category: callerRole === 'TUTOR' ? 'TUTOR' : 'STUDENT' },
+    orderBy: [{ createdAt: 'asc' }, { name: 'asc' }],
+  });
+  return {
+    badges: all.map((b) => ({
+      badgeId: b.id,
+      name: b.name,
+      description: b.description,
+      criteria: b.criteriaDescription,
+      earned: earned.has(b.id),
+      earnedAt: earned.get(b.id) ?? null,
+    })),
+  };
 };
