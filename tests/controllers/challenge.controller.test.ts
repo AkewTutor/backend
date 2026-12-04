@@ -20,6 +20,10 @@ vi.mock('../../src/services/challenge.service.js', () => ({
   getMyProgress: vi.fn(),
 }));
 
+vi.mock('../../src/utils/profileIds.js', () => ({
+  resolveGamificationCallerId: vi.fn(async (user: { id: string }) => user.id),
+}));
+
 import * as challengeService from '../../src/services/challenge.service.js';
 import {
   listActive,
