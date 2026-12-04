@@ -900,6 +900,7 @@ model Challenge {
   title       String
   description String
   period      ChallengePeriod
+  isActive    Boolean         @default(true)
   startsAt    DateTime
   endsAt      DateTime
   targetValue Int
