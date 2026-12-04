@@ -1,3 +1,4 @@
+import { awardClassAttendanceXP } from './autoXp.service.js';
 import type { NotificationType, SessionStatus } from '@prisma/client';
 import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
@@ -347,6 +348,7 @@ async function applyOutcome(s: LoadedSession, outcome: Outcome, actor: string, n
 /** Miss record (with its free make-up for a tutor miss) and notices. Failures go to the audit log. */
 async function applyConsequences(s: LoadedSession, o: Extract<Outcome, { kind: 'RESOLVED' }>) {
   try {
+    await awardClassAttendanceXP(s.id);
     await evaluateBadgesForCohort(s.cohortId);
     if (o.fault !== 'NONE') {
       const existing = await prisma.sessionMiss.findUnique({ where: { sessionId: s.id } });
