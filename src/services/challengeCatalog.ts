@@ -1,4 +1,4 @@
-﻿import { prisma } from '../config/db.js';
+import { prisma } from '../config/db.js';
 import logger from '../utils/logger.js';
 import { evaluateStudentBadges } from './badgeEngine.js';
 
@@ -163,7 +163,23 @@ export async function syncStudentChallengeProgress(studentId: string) {
         where: { studentId_challengeId: { studentId, challengeId: ch.id } },
       });
       const completedAt = existing?.completedAt ?? (value >= ch.targetValue ? now : null);
-      if (!existing?.completedAt && completedAt) newlyCompleted = true;
+      if (!existing?.completedAt && completedAt) {
+        newlyCompleted = true;
+        const paid = await prisma.xPLedgerEntry.findFirst({
+          where: { studentId, reason: 'CHALLENGE_COMPLETED', note: ch.id },
+          select: { id: true },
+        });
+        if (!paid) {
+          await prisma.xPLedgerEntry.create({
+            data: {
+              studentId,
+              amount: ch.period === 'MONTHLY' ? 100 : 30,
+              reason: 'CHALLENGE_COMPLETED',
+              note: ch.id,
+            },
+          });
+        }
+      }
       await prisma.challengeProgress.upsert({
         where: { studentId_challengeId: { studentId, challengeId: ch.id } },
         update: { progressValue: value, completedAt },
