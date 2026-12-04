@@ -38,3 +38,24 @@ export const adminCreate = async (req: Request, res: Response, next: NextFunctio
     next(error);
   }
 };
+
+export const adminList = async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await challengeService.adminListChallenges();
+    res.status(HTTP_STATUS.OK).json(new SuccessResponse(HTTP_STATUS.OK, 'OK', result));
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const adminToggle = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await challengeService.setChallengeActive(
+      req.params.challengeId as string,
+      req.body.isActive,
+    );
+    res.status(HTTP_STATUS.OK).json(new SuccessResponse(HTTP_STATUS.OK, 'OK', result));
+  } catch (error) {
+    next(error);
+  }
+};
