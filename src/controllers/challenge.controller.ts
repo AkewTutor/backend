@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { SuccessResponse } from '../utils/ApiResponse.js';
 import { HTTP_STATUS } from '../constants/index.js';
 import * as challengeService from '../services/challenge.service.js';
+import { resolveGamificationCallerId } from '../utils/profileIds.js';
 
 export const listActive = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -14,7 +15,9 @@ export const listActive = async (req: Request, res: Response, next: NextFunction
 
 export const getMyProgress = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { id: callerId, role: callerRole } = (req as any).user;
+    const user = (req as any).user;
+    const callerId = await resolveGamificationCallerId(user);
+    const callerRole = user.role;
     const studentId = req.query.studentId as string | undefined;
 
     const result = await challengeService.getMyProgress(callerId, callerRole, studentId);
