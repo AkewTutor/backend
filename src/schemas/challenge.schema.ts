@@ -15,3 +15,9 @@ export const createChallengeSchema = z.object({
       path: ['endsAt'],
     }),
 });
+
+export const updateChallengeSchema = z.object({
+  // Challenges are built in: an admin can only activate or deactivate them.
+  params: z.object({ challengeId: z.string().min(1) }),
+  body: z.object({ isActive: z.boolean() }).strict(),
+});
