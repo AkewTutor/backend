@@ -113,7 +113,7 @@ export const listMyBadges = async (
   if (callerRole === 'STUDENT') {
     return {
       badges: await prisma.studentBadge.findMany({
-        where: { studentId: callerId },
+        where: { studentId: callerId, badge: { isActive: true } },
         include: { badge: true },
       }),
     };
@@ -135,7 +135,7 @@ export const listMyBadges = async (
 
     return {
       badges: await prisma.studentBadge.findMany({
-        where: { studentId: targetStudentId },
+        where: { studentId: targetStudentId, badge: { isActive: true } },
         include: { badge: true },
       }),
     };
@@ -144,7 +144,7 @@ export const listMyBadges = async (
   if (callerRole === 'TUTOR') {
     return {
       badges: await prisma.tutorBadge.findMany({
-        where: { tutorId: callerId },
+        where: { tutorId: callerId, badge: { isActive: true } },
         include: { badge: true },
       }),
     };
