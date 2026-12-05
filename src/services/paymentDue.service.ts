@@ -87,9 +87,3 @@ export async function renewalPeriodStart(membershipId: string, now = new Date())
   const { periodEnd } = await billingState(membershipId);
   return periodEnd && periodEnd.getTime() > now.getTime() ? periodEnd : now;
 }
-
-/** Start of the next billing period: the end of the current paid period when paying early, otherwise now. */
-export async function renewalPeriodStart(membershipId: string, now = new Date()): Promise<Date> {
-  const { periodEnd } = await billingState(membershipId);
-  return periodEnd && periodEnd.getTime() > now.getTime() ? periodEnd : now;
-}
