@@ -69,3 +69,18 @@ export async function getEarningsForTutor(tutorId: string, page: number, limit: 
     upcomingPayout: { amount: upcomingAmount },
   };
 }
+
+/** Credits the cohort tutor for a COMPLETED session. Idempotent (one earning per session); never throws. */
+export async function creditEarningForSession(sessionId: string) {
+  try {
+    const s = await prisma.scheduledSession.findUnique({
+      where: { id: sessionId },
+      select: { status: true, isMakeup: true, cohort: { select: { tutorId: true } } },
+    });
+    if (!s || s.status !== 'COMPLETED' || !s.cohort?.tutorId) return null;
+    return await creditEarning(sessionId, s.cohort.tutorId, s.isMakeup ? 'REDUCED_MAKEUP' : 'FULL');
+  } catch (error) {
+    logger.error(error, 'Tutor earning credit failed');
+    return null;
+  }
+}
