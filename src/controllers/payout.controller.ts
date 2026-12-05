@@ -52,3 +52,13 @@ export const adminGenerate = async (req: Request, res: Response, next: NextFunct
     next(err);
   }
 };
+
+export const adminDue = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const filter = typeof req.query.filter === 'string' ? req.query.filter : undefined;
+    const due = await payoutService.listDuePayouts(filter);
+    return res.status(200).json({ statusCode: 200, success: true, message: 'OK', data: { due } });
+  } catch (err) {
+    next(err);
+  }
+};

@@ -119,3 +119,61 @@ export async function listPayouts(filters: {
 
   return { payouts, page, limit, total };
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const CYCLE_DAYS = 30;
+const APPEARS_WITHIN_DAYS = 3; // listed from day 27 of the cycle
+
+/**
+ * Tutors with unpaid earnings whose pay cycle (30 days from their last paid payout,
+ * or from verification when never paid) is due within 3 days, due today, or overdue.
+ */
+export async function listDuePayouts(filter?: string) {
+  const now = new Date();
+  const unpaid = await prisma.tutorEarning.groupBy({
+    by: ['tutorId'],
+    where: { payoutId: null },
+    _sum: { amount: true },
+    _count: { _all: true },
+  });
+
+  const due = [];
+  for (const g of unpaid) {
+    const [tutor, lastPaid] = await Promise.all([
+      prisma.tutorProfile.findUnique({
+        where: { id: g.tutorId },
+        select: { createdAt: true, verifiedAt: true, user: { select: { name: true } } },
+      }),
+      prisma.payout.findFirst({
+        where: { tutorId: g.tutorId, status: 'PAID' },
+        orderBy: { paidAt: 'desc' },
+        select: { paidAt: true },
+      }),
+    ]);
+    if (!tutor) continue;
+
+    const cycleStart = lastPaid?.paidAt ?? tutor.verifiedAt ?? tutor.createdAt;
+    const dueDate = new Date(cycleStart.getTime() + CYCLE_DAYS * DAY_MS);
+    const daysLeft = Math.ceil((dueDate.getTime() - now.getTime()) / DAY_MS) || 0;
+    if (daysLeft > APPEARS_WITHIN_DAYS) continue;
+
+    if (filter === 'OVERDUE' && daysLeft >= 0) continue;
+    if (filter === 'TODAY' && daysLeft !== 0) continue;
+    if (['1', '2', '3'].includes(filter ?? '') && daysLeft !== Number(filter)) continue;
+
+    due.push({
+      tutorId: g.tutorId,
+      tutorName: tutor.user?.name ?? null,
+      cycleStart: cycleStart.toISOString(),
+      dueDate: dueDate.toISOString(),
+      daysLeft,
+      status: daysLeft < 0 ? 'OVERDUE' : daysLeft === 0 ? 'TODAY' : 'UPCOMING',
+      sessionCount: g._count._all,
+      totalAmount: new Prisma.Decimal(g._sum.amount ?? 0)
+        .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP)
+        .toFixed(2),
+    });
+  }
+
+  return due.sort((a, b) => a.daysLeft - b.daysLeft);
+}
