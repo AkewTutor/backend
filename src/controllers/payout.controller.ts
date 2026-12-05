@@ -44,7 +44,11 @@ export const adminGenerate = async (req: Request, res: Response, next: NextFunct
     if (e <= s) throw new ApiError(400, 'periodEnd must be after periodStart');
     if (String(periodEnd).length === 10) e.setUTCHours(23, 59, 59, 999);
 
-    const result = await payoutService.generateMonthlyPayouts(s.toISOString(), e.toISOString());
+    const result = await payoutService.generateMonthlyPayouts(
+      s.toISOString(),
+      e.toISOString(),
+      typeof req.body?.tutorId === 'string' ? req.body.tutorId : undefined,
+    );
     return res
       .status(201)
       .json({ statusCode: 201, success: true, message: 'Payouts generated', data: result });

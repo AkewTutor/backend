@@ -2,13 +2,18 @@ import { prisma } from '../config/db.js';
 import { Prisma } from '@prisma/client';
 import ApiError from '../utils/ApiError.js';
 
-export async function generateMonthlyPayouts(periodStart: string, periodEnd: string) {
+export async function generateMonthlyPayouts(
+  periodStart: string,
+  periodEnd: string,
+  tutorId?: string,
+) {
   const start = new Date(periodStart);
   const end = new Date(periodEnd);
 
   const earnings = await prisma.tutorEarning.findMany({
     where: {
       payoutId: null,
+      ...(tutorId ? { tutorId } : {}),
       createdAt: { gte: start, lte: end },
     },
   });
