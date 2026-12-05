@@ -1,6 +1,7 @@
 import { prisma } from '../config/db.js';
 import { Prisma, EarningRateType } from '@prisma/client';
 import ApiError from '../utils/ApiError.js';
+import logger from '../utils/logger.js';
 
 export async function creditEarning(sessionId: string, tutorId: string, rateType: EarningRateType) {
   const existing = await prisma.tutorEarning.findUnique({ where: { sessionId } });
@@ -8,13 +9,16 @@ export async function creditEarning(sessionId: string, tutorId: string, rateType
 
   const session = await prisma.scheduledSession.findUnique({
     where: { id: sessionId },
+    include: { cohort: { select: { format: true } } },
   });
   if (!session) throw new ApiError(404, 'Session not found');
 
+  const format = (session as any).cohort?.format;
   const config = await prisma.pricingConfig.findFirst({
-    where: { isActive: true },
+    where: { isActive: true, ...(format ? { format } : {}) },
   });
-  if (!config) throw new ApiError(500, 'No active pricing config found');
+  if (!config)
+    throw new ApiError(500, `No active pricing config found for ${format ?? 'this format'}`);
 
   let amountRaw = new Prisma.Decimal(config.tutorSharePerHour);
   if (rateType === 'REDUCED_MAKEUP') {
