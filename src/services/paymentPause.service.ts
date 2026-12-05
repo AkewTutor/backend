@@ -60,3 +60,34 @@ export async function rescheduleSessionsDuringPause(membershipId: string) {
 
   return { rescheduled };
 }
+
+/**
+ * Starts a NONPAYMENT pause for every ACTIVE membership whose latest paid billing period
+ * has ended and that has no open pause. Safe to run repeatedly.
+ */
+export async function pauseOverdueMemberships() {
+  const now = new Date();
+  const memberships = await prisma.cohortMembership.findMany({
+    where: { status: 'ACTIVE', billingCycleAnchorDate: { not: null } },
+    select: { id: true },
+  });
+
+  let paused = 0;
+  for (const m of memberships) {
+    const [last, open] = await Promise.all([
+      prisma.payment.findFirst({
+        where: { cohortMembershipId: m.id, status: 'SUCCESS' },
+        orderBy: { billingPeriodEnd: 'desc' },
+        select: { billingPeriodEnd: true },
+      }),
+      prisma.paymentPause.findFirst({
+        where: { cohortMembershipId: m.id, endedAt: null },
+        select: { id: true },
+      }),
+    ]);
+    if (!last || open || last.billingPeriodEnd >= now) continue;
+    await pauseForNonPayment(m.id);
+    paused++;
+  }
+  return { paused };
+}
