@@ -97,15 +97,25 @@ export async function listPayouts(filters: {
   if (filters.tutorId) where.tutorId = filters.tutorId;
   if (filters.status) where.status = filters.status as any;
 
-  const [payouts, total] = await Promise.all([
+  const [rows, total] = await Promise.all([
     prisma.payout.findMany({
       where,
       skip,
       take: limit,
       orderBy: { createdAt: 'desc' },
+      include: {
+        tutor: { select: { user: { select: { name: true } } } },
+        _count: { select: { earnings: true } },
+      },
     }),
     prisma.payout.count({ where }),
   ]);
+
+  const payouts = rows.map((p: any) => ({
+    ...p,
+    tutorName: p.tutor?.user?.name ?? undefined,
+    sessionCount: p._count?.earnings,
+  }));
 
   return { payouts, page, limit, total };
 }
