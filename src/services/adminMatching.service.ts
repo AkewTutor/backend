@@ -21,8 +21,11 @@ export async function listPendingApprovals(
   const rows = await (prisma as any).cohort.findMany({
     where,
     include: {
-      memberships: true,
-      tutor: { include: { user: { select: { email: true } } } },
+      memberships: {
+        include: { student: { include: { user: { select: { name: true, email: true } } } } },
+      },
+      tutor: { include: { user: { select: { name: true, email: true } } } },
+      subject: { select: { name: true } },
     },
   });
 
@@ -35,6 +38,14 @@ export async function listPendingApprovals(
       path: row.path ?? (row.format === 'ONE_TO_ONE' ? 'PATH_A' : 'PATH_C'),
       tutorEmail: row.tutorEmail ?? tutor?.user?.email ?? null,
       studentIds: row.studentIds ?? (memberships ?? []).map((m: any) => m.studentId),
+      students: (memberships ?? []).map((m: any) => ({
+        id: m.studentId,
+        name: m.student?.user?.name ?? 'Student',
+        email: m.student?.user?.email ?? null,
+        grade: m.student?.grade ?? null,
+      })),
+      tutorName: tutor?.user?.name ?? null,
+      subjectName: row.subject?.name ?? null,
       isOverdue: row.isOverdue ?? row.adminOverdueNotifiedAt != null,
     };
   });
