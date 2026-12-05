@@ -111,12 +111,29 @@ async function findExactMatchTutors(
   return { matches, price };
 }
 
+// A parent may only act for a child they are actively linked to (parentUserId is the User id).
+async function assertParentLinkedToStudent(parentUserId: string, studentId: string | undefined) {
+  if (!studentId) throw new ApiError(400, 'studentId is required when a parent acts for a child');
+  const parent = await prisma.parentProfile.findUnique({
+    where: { userId: parentUserId },
+    select: { id: true },
+  });
+  const link = parent
+    ? await prisma.parentStudentRelationship.findFirst({
+        where: { parentId: parent.id, studentId, status: 'ACTIVE' },
+        select: { id: true },
+      })
+    : null;
+  if (!link) throw new ApiError(403, 'You are not linked to this student');
+}
+
 export async function searchOneToOneTutors(
   callerId: string,
   callerRole: string,
   overrideStudentId: string | undefined,
   query: any,
 ): Promise<any> {
+  if (callerRole === 'PARENT') await assertParentLinkedToStudent(callerId, query.studentId);
   const studentId = query.studentId || callerId;
   const student = await prisma.studentProfile.findUnique({ where: { id: studentId } });
   if (!student) throw new ApiError(404, 'Student not found');
@@ -249,6 +266,7 @@ export async function selectTutor(
   tutorId: string,
   requestedSubjectId?: string,
 ): Promise<any> {
+  if (callerRole === 'PARENT') await assertParentLinkedToStudent(callerId, overrideStudentId);
   const studentId = callerRole === 'STUDENT' ? callerId : overrideStudentId || callerId;
   await assertAccountStatusAllowsAccess(studentId);
 
