@@ -32,3 +32,23 @@ export const adminMarkPaid = async (req: Request, res: Response, next: NextFunct
     next(err);
   }
 };
+
+export const adminGenerate = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { periodStart, periodEnd } = req.body ?? {};
+    const s = new Date(periodStart);
+    const e = new Date(periodEnd);
+    if (!periodStart || !periodEnd || Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) {
+      throw new ApiError(400, 'periodStart and periodEnd must be valid dates');
+    }
+    if (e <= s) throw new ApiError(400, 'periodEnd must be after periodStart');
+    if (String(periodEnd).length === 10) e.setUTCHours(23, 59, 59, 999);
+
+    const result = await payoutService.generateMonthlyPayouts(s.toISOString(), e.toISOString());
+    return res
+      .status(201)
+      .json({ statusCode: 201, success: true, message: 'Payouts generated', data: result });
+  } catch (err) {
+    next(err);
+  }
+};
