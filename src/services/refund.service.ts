@@ -2,6 +2,22 @@ import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { record as recordAuditLog } from './auditLog.service.js';
 import { Prisma, RefundReason } from '@prisma/client';
+import { dispatchNotification } from './notification.service.js';
+
+async function notifyRefundDecision(refund: any, kind: 'REFUND_APPROVED' | 'REFUND_REJECTED') {
+  const payment = await prisma.payment.findUnique({
+    where: { id: refund.paymentId },
+    select: { cohortMembership: { select: { student: { select: { userId: true } } } } },
+  });
+  const userId = payment?.cohortMembership?.student?.userId;
+  if (!userId) return;
+  await dispatchNotification(userId, 'PAYMENT_RECEIVED', {
+    kind,
+    refundId: refund.id,
+    amount: String(refund.amount),
+    ...(kind === 'REFUND_REJECTED' ? { reason: refund.rejectionReason } : {}),
+  });
+}
 
 export async function calculateProration(paymentId: string, reason: string) {
   const payment = await prisma.payment.findUnique({
@@ -96,6 +112,7 @@ export async function approveRefund(refundId: string, adminId: string) {
     target: refundId,
     timestamp: new Date(),
   });
+  await notifyRefundDecision(updated, 'REFUND_APPROVED');
 
   return updated!;
 }
@@ -130,6 +147,7 @@ export async function rejectRefund(refundId: string, adminId: string, rejectionR
     target: refundId,
     timestamp: new Date(),
   });
+  await notifyRefundDecision(updated, 'REFUND_REJECTED');
 
   return updated!;
 }
