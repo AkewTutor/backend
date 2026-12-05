@@ -46,6 +46,9 @@ export async function getEarningsForTutor(tutorId: string, page: number, limit: 
       skip,
       take: limit,
       orderBy: { createdAt: 'desc' },
+      include: {
+        session: { select: { scheduledStart: true, cohort: { select: { format: true } } } },
+      },
     }),
     prisma.tutorEarning.count({ where: { tutorId } }),
   ]);
@@ -61,12 +64,23 @@ export async function getEarningsForTutor(tutorId: string, page: number, limit: 
     .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP)
     .toFixed(2);
 
+  const now = new Date();
   return {
     earnings,
     page,
     limit,
     total,
-    upcomingPayout: { amount: upcomingAmount },
+    upcomingPayout: {
+      amount: upcomingAmount,
+      estimatedTotal: upcomingAmount,
+      periodStart: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString(),
+      periodEnd: new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999),
+      ).toISOString(),
+      expectedDate: new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1),
+      ).toISOString(),
+    },
   };
 }
 
