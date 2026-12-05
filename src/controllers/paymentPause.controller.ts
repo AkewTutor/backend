@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { pauseOverdueMemberships } from '../services/paymentPause.service.js';
 import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { assertCanAccessMembership } from '../services/membershipAccess.service.js';
@@ -47,5 +48,14 @@ export const getPauseStatus = async (req: Request, res: Response, next: NextFunc
     });
   } catch (error) {
     next(error);
+  }
+};
+
+export const runOverdue = async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await pauseOverdueMemberships();
+    return res.status(200).json({ statusCode: 200, success: true, message: 'OK', data: result });
+  } catch (err) {
+    next(err);
   }
 };

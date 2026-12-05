@@ -2,7 +2,9 @@ import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { initiateCheckout, verifyWebhookSignature } from '../utils/providers/chapa.client.js';
 import { applyToPayment } from './promotion.service.js';
+import { isRenewalDue, renewalPeriodStart } from './paymentDue.service.js';
 import { generateSessionsForCohort } from './session.service.js';
+import { resumeOnPayment } from './paymentPause.service.js';
 import logger from '../utils/logger.js';
 import { env } from '../config/env.js';
 import { Prisma } from '@prisma/client';
@@ -33,8 +35,12 @@ async function getPaymentQuote(
     throw new ApiError(403, 'Insufficient permissions to pay for this student');
   }
   const { cohort } = membership;
+  const renewalDue =
+    membership.status === 'ACTIVE' &&
+    cohort.status === 'ACTIVE' &&
+    (await isRenewalDue(membership.id));
   if (
-    membership.status !== 'PENDING_PAYMENT' ||
+    (membership.status !== 'PENDING_PAYMENT' && !renewalDue) ||
     (cohort.status !== 'PENDING_PAYMENT' && cohort.status !== 'ACTIVE')
   ) {
     throw new ApiError(409, 'This membership is not awaiting payment');
@@ -68,6 +74,7 @@ async function getPaymentQuote(
   return {
     cohort,
     schedule,
+    renewal: renewalDue,
     quote: {
       hourlyRate,
       sessionsBilled,
@@ -95,7 +102,7 @@ export async function initiatePayment(
   cohortMembershipId: string,
   promotionCode?: string,
 ) {
-  const { cohort, schedule, quote } = await getPaymentQuote(
+  const { cohort, schedule, quote, renewal } = await getPaymentQuote(
     callerId,
     callerRole,
     cohortMembershipId,
@@ -127,7 +134,7 @@ export async function initiatePayment(
     }
   }
   const { amount, billingPeriodDays } = quote;
-  const billingPeriodStart = new Date();
+  const billingPeriodStart = renewal ? await renewalPeriodStart(cohortMembershipId) : new Date();
   const payment = await prisma.payment.create({
     data: {
       cohortMembershipId,
@@ -210,6 +217,12 @@ export async function handleChapaWebhook(rawBody: Buffer, signatureHeader: strin
         data: { billingCycleAnchorDate: new Date() },
       });
       await generateSessionsForCohort(payment.cohortMembership.cohortId);
+    }
+
+    try {
+      await resumeOnPayment(payment.cohortMembership.id);
+    } catch (error) {
+      logger.error(error, 'Resuming paused membership after payment failed');
     }
   } else {
     await prisma.payment.update({

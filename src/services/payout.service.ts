@@ -2,13 +2,18 @@ import { prisma } from '../config/db.js';
 import { Prisma } from '@prisma/client';
 import ApiError from '../utils/ApiError.js';
 
-export async function generateMonthlyPayouts(periodStart: string, periodEnd: string) {
+export async function generateMonthlyPayouts(
+  periodStart: string,
+  periodEnd: string,
+  tutorId?: string,
+) {
   const start = new Date(periodStart);
   const end = new Date(periodEnd);
 
   const earnings = await prisma.tutorEarning.findMany({
     where: {
       payoutId: null,
+      ...(tutorId ? { tutorId } : {}),
       createdAt: { gte: start, lte: end },
     },
   });
@@ -97,15 +102,83 @@ export async function listPayouts(filters: {
   if (filters.tutorId) where.tutorId = filters.tutorId;
   if (filters.status) where.status = filters.status as any;
 
-  const [payouts, total] = await Promise.all([
+  const [rows, total] = await Promise.all([
     prisma.payout.findMany({
       where,
       skip,
       take: limit,
       orderBy: { createdAt: 'desc' },
+      include: {
+        tutor: { select: { user: { select: { name: true } } } },
+        _count: { select: { earnings: true } },
+      },
     }),
     prisma.payout.count({ where }),
   ]);
 
+  const payouts = rows.map((p: any) => ({
+    ...p,
+    tutorName: p.tutor?.user?.name ?? undefined,
+    sessionCount: p._count?.earnings,
+  }));
+
   return { payouts, page, limit, total };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const CYCLE_DAYS = 30;
+const APPEARS_WITHIN_DAYS = 3; // listed from day 27 of the cycle
+
+/**
+ * Tutors with unpaid earnings whose pay cycle (30 days from their last paid payout,
+ * or from verification when never paid) is due within 3 days, due today, or overdue.
+ */
+export async function listDuePayouts(filter?: string) {
+  const now = new Date();
+  const unpaid = await prisma.tutorEarning.groupBy({
+    by: ['tutorId'],
+    where: { payoutId: null },
+    _sum: { amount: true },
+    _count: { _all: true },
+  });
+
+  const due = [];
+  for (const g of unpaid) {
+    const [tutor, lastPaid] = await Promise.all([
+      prisma.tutorProfile.findUnique({
+        where: { id: g.tutorId },
+        select: { createdAt: true, verifiedAt: true, user: { select: { name: true } } },
+      }),
+      prisma.payout.findFirst({
+        where: { tutorId: g.tutorId, status: 'PAID' },
+        orderBy: { paidAt: 'desc' },
+        select: { paidAt: true },
+      }),
+    ]);
+    if (!tutor) continue;
+
+    const cycleStart = lastPaid?.paidAt ?? tutor.verifiedAt ?? tutor.createdAt;
+    const dueDate = new Date(cycleStart.getTime() + CYCLE_DAYS * DAY_MS);
+    const daysLeft = Math.ceil((dueDate.getTime() - now.getTime()) / DAY_MS) || 0;
+    if (daysLeft > APPEARS_WITHIN_DAYS) continue;
+
+    if (filter === 'OVERDUE' && daysLeft >= 0) continue;
+    if (filter === 'TODAY' && daysLeft !== 0) continue;
+    if (['1', '2', '3'].includes(filter ?? '') && daysLeft !== Number(filter)) continue;
+
+    due.push({
+      tutorId: g.tutorId,
+      tutorName: tutor.user?.name ?? null,
+      cycleStart: cycleStart.toISOString(),
+      dueDate: dueDate.toISOString(),
+      daysLeft,
+      status: daysLeft < 0 ? 'OVERDUE' : daysLeft === 0 ? 'TODAY' : 'UPCOMING',
+      sessionCount: g._count._all,
+      totalAmount: new Prisma.Decimal(g._sum.amount ?? 0)
+        .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP)
+        .toFixed(2),
+    });
+  }
+
+  return due.sort((a, b) => a.daysLeft - b.daysLeft);
 }

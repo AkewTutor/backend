@@ -1,5 +1,6 @@
 import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
+import { creditEarningForSession } from './earning.service.js';
 import { assertAccountStatusAllowsAccess } from './studentProfile.service.js';
 import { BILLING_CYCLE_WEEKS, readCohortSchedule } from './cohortSchedule.service.js';
 
@@ -174,10 +175,12 @@ export async function markCompleted(tutorId: string, sessionId: string) {
     throw new ApiError(400, "A class without a link can't be marked completed");
   }
 
-  return prisma.scheduledSession.update({
+  const updated = await prisma.scheduledSession.update({
     where: { id: sessionId },
     data: { status: 'COMPLETED' },
   });
+  await creditEarningForSession(sessionId);
+  return updated;
 }
 
 const UPCOMING_STATUSES = ['SCHEDULED', 'RESCHEDULED', 'PAYMENT_PAUSE_RESCHEDULED'];
