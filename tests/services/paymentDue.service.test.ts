@@ -16,6 +16,7 @@ import {
   dueStatus,
   getNextPaymentDue,
   isRenewalDue,
+  renewalPeriodStart,
 } from '../../src/services/paymentDue.service.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -83,5 +84,22 @@ describe('isRenewalDue', () => {
     expect(await isRenewalDue('m1')).toBe(false);
     setup(null);
     expect(await isRenewalDue('m1')).toBe(false);
+  });
+});
+
+describe('renewalPeriodStart', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('starts the new period where the current one ends when paying early', async () => {
+    setup(2);
+    const start = await renewalPeriodStart('m1');
+    expect(start.getTime()).toBeGreaterThan(Date.now() + 1.9 * DAY);
+  });
+
+  it('starts now when the period already ended or there is no payment', async () => {
+    setup(-1);
+    expect(Math.abs((await renewalPeriodStart('m1')).getTime() - Date.now())).toBeLessThan(5000);
+    setup(null);
+    expect(Math.abs((await renewalPeriodStart('m1')).getTime() - Date.now())).toBeLessThan(5000);
   });
 });

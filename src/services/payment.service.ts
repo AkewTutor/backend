@@ -2,7 +2,7 @@ import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { initiateCheckout, verifyWebhookSignature } from '../utils/providers/chapa.client.js';
 import { applyToPayment } from './promotion.service.js';
-import { isRenewalDue } from './paymentDue.service.js';
+import { isRenewalDue, renewalPeriodStart } from './paymentDue.service.js';
 import { generateSessionsForCohort } from './session.service.js';
 import { resumeOnPayment } from './paymentPause.service.js';
 import logger from '../utils/logger.js';
@@ -74,6 +74,7 @@ async function getPaymentQuote(
   return {
     cohort,
     schedule,
+    renewal: renewalDue,
     quote: {
       hourlyRate,
       sessionsBilled,
@@ -101,7 +102,7 @@ export async function initiatePayment(
   cohortMembershipId: string,
   promotionCode?: string,
 ) {
-  const { cohort, schedule, quote } = await getPaymentQuote(
+  const { cohort, schedule, quote, renewal } = await getPaymentQuote(
     callerId,
     callerRole,
     cohortMembershipId,
@@ -133,7 +134,7 @@ export async function initiatePayment(
     }
   }
   const { amount, billingPeriodDays } = quote;
-  const billingPeriodStart = new Date();
+  const billingPeriodStart = renewal ? await renewalPeriodStart(cohortMembershipId) : new Date();
   const payment = await prisma.payment.create({
     data: {
       cohortMembershipId,
