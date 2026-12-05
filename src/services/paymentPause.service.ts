@@ -41,6 +41,7 @@ export async function rescheduleSessionsDuringPause(membershipId: string) {
       cohort: {
         memberships: { some: { id: membershipId } },
       },
+      status: { in: ['SCHEDULED', 'RESCHEDULED'] },
       scheduledStart: {
         gte: pause.startedAt,
         lte: pause.endedAt,

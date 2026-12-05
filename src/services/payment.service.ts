@@ -3,6 +3,7 @@ import ApiError from '../utils/ApiError.js';
 import { initiateCheckout, verifyWebhookSignature } from '../utils/providers/chapa.client.js';
 import { applyToPayment } from './promotion.service.js';
 import { generateSessionsForCohort } from './session.service.js';
+import { resumeOnPayment } from './paymentPause.service.js';
 import logger from '../utils/logger.js';
 import { env } from '../config/env.js';
 import { Prisma } from '@prisma/client';
@@ -210,6 +211,12 @@ export async function handleChapaWebhook(rawBody: Buffer, signatureHeader: strin
         data: { billingCycleAnchorDate: new Date() },
       });
       await generateSessionsForCohort(payment.cohortMembership.cohortId);
+    }
+
+    try {
+      await resumeOnPayment(payment.cohortMembership.id);
+    } catch (error) {
+      logger.error(error, 'Resuming paused membership after payment failed');
     }
   } else {
     await prisma.payment.update({
