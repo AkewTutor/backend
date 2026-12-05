@@ -13,6 +13,11 @@ async function notifyRefundDecision(refund: any, kind: 'REFUND_APPROVED' | 'REFU
   if (!userId) return;
   await dispatchNotification(userId, 'PAYMENT_RECEIVED', {
     kind,
+    title: kind === 'REFUND_APPROVED' ? 'Refund approved' : 'Refund declined',
+    body:
+      kind === 'REFUND_APPROVED'
+        ? `Your refund of ${Number(refund.amount).toFixed(2)} ETB has been approved.`
+        : `Your refund request was declined. Reason: ${refund.rejectionReason ?? 'not provided'}`,
     refundId: refund.id,
     amount: String(refund.amount),
     ...(kind === 'REFUND_REJECTED' ? { reason: refund.rejectionReason } : {}),
