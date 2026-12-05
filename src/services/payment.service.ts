@@ -2,6 +2,7 @@ import { prisma } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { initiateCheckout, verifyWebhookSignature } from '../utils/providers/chapa.client.js';
 import { applyToPayment } from './promotion.service.js';
+import { isRenewalDue } from './paymentDue.service.js';
 import { generateSessionsForCohort } from './session.service.js';
 import { resumeOnPayment } from './paymentPause.service.js';
 import logger from '../utils/logger.js';
@@ -34,8 +35,12 @@ async function getPaymentQuote(
     throw new ApiError(403, 'Insufficient permissions to pay for this student');
   }
   const { cohort } = membership;
+  const renewalDue =
+    membership.status === 'ACTIVE' &&
+    cohort.status === 'ACTIVE' &&
+    (await isRenewalDue(membership.id));
   if (
-    membership.status !== 'PENDING_PAYMENT' ||
+    (membership.status !== 'PENDING_PAYMENT' && !renewalDue) ||
     (cohort.status !== 'PENDING_PAYMENT' && cohort.status !== 'ACTIVE')
   ) {
     throw new ApiError(409, 'This membership is not awaiting payment');
