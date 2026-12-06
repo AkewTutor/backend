@@ -141,6 +141,7 @@ export async function resolveDispute(
   }
 
   let warnTutorUserId: string | undefined;
+  let suspendedCohortIds: string[] | undefined;
 
   if (data.resolutionAction === 'REFUND_ISSUED') {
     const payment = await findCurrentPaidPayment(data.affectedCohortMembershipId as string);
@@ -198,12 +199,14 @@ export async function resolveDispute(
     });
     if (!tutorProfile) throw new ApiError(404, 'Tutor not found');
 
-    await adminPeopleService.suspendAccount(
+    const suspension = await adminPeopleService.suspendAccount(
       tutorProfile.userId,
       adminId,
       `Suspended due to complaint resolution (complaint ${complaintId})`,
       'SUSPENDED',
     );
+    suspendedCohortIds =
+      'affectedCohortIds' in suspension ? suspension.affectedCohortIds : undefined;
   }
 
   const updated = await prisma.complaintReport.update({
@@ -250,5 +253,5 @@ export async function resolveDispute(
     });
   }
 
-  return updated;
+  return suspendedCohortIds ? { ...updated, affectedCohortIds: suspendedCohortIds } : updated;
 }
