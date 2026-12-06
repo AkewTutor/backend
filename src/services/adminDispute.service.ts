@@ -23,7 +23,7 @@ export async function listDisputeQueue(
       skip,
       take: limit,
       orderBy: { createdAt: 'desc' },
-      include: { reporter: { select: { role: true } } },
+      include: { reporter: { select: { role: true, name: true } } },
     }),
     prisma.complaintReport.count({ where }),
   ]);
@@ -32,6 +32,7 @@ export async function listDisputeQueue(
   const complaints = rows.map((c) => ({
     id: c.id,
     reporterRole: c.reporter?.role,
+    reporterName: c.reporter?.name ?? null,
     category: c.category,
     status: c.status,
     relatedSessionId: c.relatedSessionId,
@@ -91,15 +92,17 @@ export async function getDisputeForReview(complaintId: string) {
     include: {
       reporter: { select: { role: true } },
       session: { select: { cohortId: true } },
+      payment: { select: { cohortMembership: { select: { cohortId: true } } } },
     },
   });
 
   if (!complaint) throw new ApiError(404, 'Complaint not found');
 
-  const { reporter, session, ...fields } = complaint;
+  const { reporter, session, payment, ...fields } = complaint;
 
   // Same cohort resolution order as the complaint's own links: cohort, then session, then thread.
-  let cohortId: string | null = complaint.relatedCohortId ?? session?.cohortId ?? null;
+  let cohortId: string | null =
+    complaint.relatedCohortId ?? session?.cohortId ?? payment?.cohortMembership?.cohortId ?? null;
   if (!cohortId && complaint.relatedThreadId) {
     const thread = await prisma.messageThread.findUnique({
       where: { id: complaint.relatedThreadId },
@@ -120,6 +123,7 @@ export async function resolveDispute(
     status: 'RESOLVED' | 'DISMISSED' | 'UNDER_REVIEW';
     resolutionAction?: 'NO_ACTION' | 'WARNING_ISSUED' | 'REFUND_ISSUED' | 'TUTOR_SUSPENDED';
     resolutionNotes: string;
+    reporterMessage?: string;
     affectedCohortMembershipId?: string;
   },
 ) {
@@ -136,6 +140,9 @@ export async function resolveDispute(
   if (complaint.status === 'RESOLVED' || complaint.status === 'DISMISSED') {
     throw new ApiError(409, 'This complaint has already been closed');
   }
+
+  let warnTutorUserId: string | undefined;
+  let suspendedCohortIds: string[] | undefined;
 
   if (data.resolutionAction === 'REFUND_ISSUED') {
     const payment = await findCurrentPaidPayment(data.affectedCohortMembershipId as string);
@@ -161,6 +168,20 @@ export async function resolveDispute(
 
     const refund = await refundService.createPendingRefund(payment.id, 'ADMIN_DISPUTE_RESOLUTION');
     await refundService.approveRefund(refund.id, adminId);
+  } else if (data.resolutionAction === 'WARNING_ISSUED') {
+    const warnProfileId = complaint.cohort?.tutorId ?? complaint.session?.cohort?.tutorId;
+    if (!warnProfileId) {
+      throw new ApiError(
+        400,
+        'Cannot warn a tutor: this complaint is not linked to a cohort or session with an identifiable tutor',
+      );
+    }
+    const warnProfile = await prisma.tutorProfile.findUnique({
+      where: { id: warnProfileId },
+      select: { userId: true },
+    });
+    if (!warnProfile) throw new ApiError(404, 'Tutor not found');
+    warnTutorUserId = warnProfile.userId;
   } else if (data.resolutionAction === 'TUTOR_SUSPENDED') {
     // Resolve the tutor from the complaint's own links only. Never guess: suspending the
     // wrong account is far worse than refusing the action.
@@ -179,12 +200,14 @@ export async function resolveDispute(
     });
     if (!tutorProfile) throw new ApiError(404, 'Tutor not found');
 
-    await adminPeopleService.suspendAccount(
+    const suspension = await adminPeopleService.suspendAccount(
       tutorProfile.userId,
       adminId,
       `Suspended due to complaint resolution (complaint ${complaintId})`,
       'SUSPENDED',
     );
+    suspendedCohortIds =
+      'affectedCohortIds' in suspension ? suspension.affectedCohortIds : undefined;
   }
 
   const updated = await prisma.complaintReport.update({
@@ -193,8 +216,9 @@ export async function resolveDispute(
       status: data.status,
       resolutionAction: data.resolutionAction,
       resolutionNotes: data.resolutionNotes,
-      resolvedById: adminId,
-      resolvedAt: new Date(),
+      ...(data.reporterMessage ? { reporterMessage: data.reporterMessage } : {}),
+      // UNDER_REVIEW is not a closing state: nobody has resolved it yet.
+      ...(data.status === 'UNDER_REVIEW' ? {} : { resolvedById: adminId, resolvedAt: new Date() }),
     },
   });
 
@@ -210,8 +234,27 @@ export async function resolveDispute(
       complaintId,
       status: data.status,
       resolutionAction: data.resolutionAction,
+      message: data.reporterMessage,
     });
   }
 
-  return updated;
+  if (data.status === 'UNDER_REVIEW') {
+    await dispatchNotification(complaint.reporterId, 'COMPLAINT_STATUS_UPDATE', {
+      complaintId,
+      status: data.status,
+      title: 'Your report is under review',
+      body: `An admin has started reviewing your report and will update you when it is resolved.${data.reporterMessage ? `\nMessage from support: ${data.reporterMessage}` : ''}`,
+    });
+  }
+
+  if (warnTutorUserId) {
+    await dispatchNotification(warnTutorUserId, 'COMPLAINT_STATUS_UPDATE', {
+      kind: 'TUTOR_WARNING',
+      complaintId,
+      title: 'Warning issued',
+      body: `An admin issued you a warning after a complaint. Notes: ${data.resolutionNotes}`,
+    });
+  }
+
+  return suspendedCohortIds ? { ...updated, affectedCohortIds: suspendedCohortIds } : updated;
 }

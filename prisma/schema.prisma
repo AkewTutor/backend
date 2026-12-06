@@ -1097,6 +1097,7 @@ model ComplaintReport {
   status           ComplaintStatus   @default(OPEN)
   resolutionAction ResolutionAction?
   resolutionNotes  String?
+  reporterMessage  String?
   resolvedById     String?
   resolvedAt       DateTime?
   createdAt        DateTime          @default(now())

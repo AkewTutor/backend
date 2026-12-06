@@ -52,7 +52,10 @@ async function findExactMatchTutors(
     availabilitySlots: true,
     subjectRankings: true,
   };
-  const verified = { verificationStatus: 'VERIFIED' } as const;
+  const verified = {
+    verificationStatus: 'VERIFIED',
+    user: { status: { not: 'SUSPENDED' } },
+  } as const;
   const best = new Map<string, ExactMatch>();
   for (const subjectId of subjectIds) {
     let queryRank = 1;

@@ -3,15 +3,16 @@ import { AuthRequest } from '../types/index.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 import ApiError from '../utils/ApiError.js';
 import { HTTP_STATUS } from '../constants/index.js';
+import { isAccountSuspended } from '../utils/accountStatus.js';
 
 /**
  * Verifies the Bearer token and attaches { id, role } to req.user, taken
- * solely from the token payload (no User row re-fetch). Any failure —
+ * from the token payload; the account status is re-checked so a suspension applies at once. Any failure —
  * missing header, malformed header, expired/tampered/wrong-secret/
  * alg-confused token — surfaces as the identical ApiError(401) so callers
  * can't distinguish *why* auth failed.
  */
-const authMiddleware = (req: AuthRequest, res: Response, next: NextFunction) => {
+const authMiddleware = async (req: AuthRequest, res: Response, next: NextFunction) => {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -21,13 +22,27 @@ const authMiddleware = (req: AuthRequest, res: Response, next: NextFunction) => 
 
   const token = authHeader.slice('Bearer '.length);
 
+  let payload: { id: string; role: string };
   try {
-    const payload = verifyAccessToken(token) as { id: string; role: string };
-    req.user = payload;
-    next();
+    payload = verifyAccessToken(token) as { id: string; role: string };
   } catch {
     next(new ApiError(HTTP_STATUS.UNAUTHORIZED, 'Missing, invalid, or expired token'));
+    return;
   }
+
+  try {
+    // A suspension must apply on the next request, not when the token expires.
+    if (await isAccountSuspended(payload.id)) {
+      next(new ApiError(HTTP_STATUS.UNAUTHORIZED, 'Account suspended'));
+      return;
+    }
+  } catch (error) {
+    next(error);
+    return;
+  }
+
+  req.user = payload;
+  next();
 };
 
 /**
