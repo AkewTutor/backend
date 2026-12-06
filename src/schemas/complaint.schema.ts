@@ -34,6 +34,7 @@ export const resolveDisputeSchema = z.object({
     .object({
       status: z.enum(['RESOLVED', 'DISMISSED', 'UNDER_REVIEW']),
       resolutionNotes: z.string().trim().min(1, 'Resolution notes are required'),
+      reporterMessage: z.string().trim().max(1000).optional(),
       resolutionAction: z
         .enum(['NO_ACTION', 'WARNING_ISSUED', 'REFUND_ISSUED', 'TUTOR_SUSPENDED'])
         .optional(),

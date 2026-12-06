@@ -31,7 +31,7 @@ function defaultsFor(type: string, role: string | undefined, p: Payload): Conten
         : `An admin resolved your complaint. ${OUTCOME[String(p.resolutionAction)] ?? ''}`.trim();
       return {
         title: dismissed ? 'Your complaint was closed' : 'Your complaint was resolved',
-        body: outcome,
+        body: text(p.message) ? `\nMessage from support: ${text(p.message)}` : outcome,
         link: '/complaints',
       };
     }

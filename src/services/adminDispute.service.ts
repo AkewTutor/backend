@@ -123,6 +123,7 @@ export async function resolveDispute(
     status: 'RESOLVED' | 'DISMISSED' | 'UNDER_REVIEW';
     resolutionAction?: 'NO_ACTION' | 'WARNING_ISSUED' | 'REFUND_ISSUED' | 'TUTOR_SUSPENDED';
     resolutionNotes: string;
+    reporterMessage?: string;
     affectedCohortMembershipId?: string;
   },
 ) {
@@ -215,6 +216,7 @@ export async function resolveDispute(
       status: data.status,
       resolutionAction: data.resolutionAction,
       resolutionNotes: data.resolutionNotes,
+      ...(data.reporterMessage ? { reporterMessage: data.reporterMessage } : {}),
       // UNDER_REVIEW is not a closing state: nobody has resolved it yet.
       ...(data.status === 'UNDER_REVIEW' ? {} : { resolvedById: adminId, resolvedAt: new Date() }),
     },
@@ -232,6 +234,7 @@ export async function resolveDispute(
       complaintId,
       status: data.status,
       resolutionAction: data.resolutionAction,
+      message: data.reporterMessage,
     });
   }
 
@@ -240,7 +243,7 @@ export async function resolveDispute(
       complaintId,
       status: data.status,
       title: 'Your report is under review',
-      body: 'An admin has started reviewing your report and will update you when it is resolved.',
+      body: `An admin has started reviewing your report and will update you when it is resolved.${data.reporterMessage ? `\nMessage from support: ${data.reporterMessage}` : ''}`,
     });
   }
 
