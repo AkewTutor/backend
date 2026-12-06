@@ -3,7 +3,7 @@ import { AuthRequest } from '../types/index.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 import ApiError from '../utils/ApiError.js';
 import { HTTP_STATUS } from '../constants/index.js';
-import { prisma } from '../config/db.js';
+import { isAccountSuspended } from '../utils/accountStatus.js';
 
 /**
  * Verifies the Bearer token and attaches { id, role } to req.user, taken
@@ -32,11 +32,7 @@ const authMiddleware = async (req: AuthRequest, res: Response, next: NextFunctio
 
   try {
     // A suspension must apply on the next request, not when the token expires.
-    const account = await prisma.user.findUnique({
-      where: { id: payload.id },
-      select: { status: true },
-    });
-    if (account?.status === 'SUSPENDED') {
+    if (await isAccountSuspended(payload.id)) {
       next(new ApiError(HTTP_STATUS.UNAUTHORIZED, 'Account suspended'));
       return;
     }
