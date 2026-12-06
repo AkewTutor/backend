@@ -92,15 +92,17 @@ export async function getDisputeForReview(complaintId: string) {
     include: {
       reporter: { select: { role: true } },
       session: { select: { cohortId: true } },
+      payment: { select: { cohortMembership: { select: { cohortId: true } } } },
     },
   });
 
   if (!complaint) throw new ApiError(404, 'Complaint not found');
 
-  const { reporter, session, ...fields } = complaint;
+  const { reporter, session, payment, ...fields } = complaint;
 
   // Same cohort resolution order as the complaint's own links: cohort, then session, then thread.
-  let cohortId: string | null = complaint.relatedCohortId ?? session?.cohortId ?? null;
+  let cohortId: string | null =
+    complaint.relatedCohortId ?? session?.cohortId ?? payment?.cohortMembership?.cohortId ?? null;
   if (!cohortId && complaint.relatedThreadId) {
     const thread = await prisma.messageThread.findUnique({
       where: { id: complaint.relatedThreadId },
