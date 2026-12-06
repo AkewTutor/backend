@@ -128,7 +128,7 @@ describe('listDisputeQueue', () => {
           description: 'x'.repeat(20),
           relatedSessionId: 'session-1',
         }),
-        reporter: { role: 'PARENT' },
+        reporter: { role: 'PARENT', name: 'Sara Parent' },
       },
     ]);
     (prisma.complaintReport.count as any).mockResolvedValue(41);
@@ -138,11 +138,13 @@ describe('listDisputeQueue', () => {
     expect(result.total).toBe(41);
     expect(result.page).toBe(2);
     expect(result.complaints[0].reporterRole).toBe('PARENT');
+    expect(result.complaints[0].reporterName).toBe('Sara Parent');
     expect(Object.keys(result.complaints[0]).sort()).toEqual([
       'category',
       'createdAt',
       'id',
       'relatedSessionId',
+      'reporterName',
       'reporterRole',
       'status',
     ]);
