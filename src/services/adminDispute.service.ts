@@ -138,6 +138,8 @@ export async function resolveDispute(
     throw new ApiError(409, 'This complaint has already been closed');
   }
 
+  let warnTutorUserId: string | undefined;
+
   if (data.resolutionAction === 'REFUND_ISSUED') {
     const payment = await findCurrentPaidPayment(data.affectedCohortMembershipId as string);
     if (!payment) {
@@ -162,6 +164,20 @@ export async function resolveDispute(
 
     const refund = await refundService.createPendingRefund(payment.id, 'ADMIN_DISPUTE_RESOLUTION');
     await refundService.approveRefund(refund.id, adminId);
+  } else if (data.resolutionAction === 'WARNING_ISSUED') {
+    const warnProfileId = complaint.cohort?.tutorId ?? complaint.session?.cohort?.tutorId;
+    if (!warnProfileId) {
+      throw new ApiError(
+        400,
+        'Cannot warn a tutor: this complaint is not linked to a cohort or session with an identifiable tutor',
+      );
+    }
+    const warnProfile = await prisma.tutorProfile.findUnique({
+      where: { id: warnProfileId },
+      select: { userId: true },
+    });
+    if (!warnProfile) throw new ApiError(404, 'Tutor not found');
+    warnTutorUserId = warnProfile.userId;
   } else if (data.resolutionAction === 'TUTOR_SUSPENDED') {
     // Resolve the tutor from the complaint's own links only. Never guess: suspending the
     // wrong account is far worse than refusing the action.
@@ -194,8 +210,8 @@ export async function resolveDispute(
       status: data.status,
       resolutionAction: data.resolutionAction,
       resolutionNotes: data.resolutionNotes,
-      resolvedById: adminId,
-      resolvedAt: new Date(),
+      // UNDER_REVIEW is not a closing state: nobody has resolved it yet.
+      ...(data.status === 'UNDER_REVIEW' ? {} : { resolvedById: adminId, resolvedAt: new Date() }),
     },
   });
 
@@ -211,6 +227,24 @@ export async function resolveDispute(
       complaintId,
       status: data.status,
       resolutionAction: data.resolutionAction,
+    });
+  }
+
+  if (data.status === 'UNDER_REVIEW') {
+    await dispatchNotification(complaint.reporterId, 'COMPLAINT_STATUS_UPDATE', {
+      complaintId,
+      status: data.status,
+      title: 'Your report is under review',
+      body: 'An admin has started reviewing your report and will update you when it is resolved.',
+    });
+  }
+
+  if (warnTutorUserId) {
+    await dispatchNotification(warnTutorUserId, 'COMPLAINT_STATUS_UPDATE', {
+      kind: 'TUTOR_WARNING',
+      complaintId,
+      title: 'Warning issued',
+      body: `An admin issued you a warning after a complaint. Notes: ${data.resolutionNotes}`,
     });
   }
 
