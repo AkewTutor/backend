@@ -29,10 +29,9 @@ function defaultsFor(type: string, role: string | undefined, p: Payload): Conten
       const outcome = dismissed
         ? 'An admin reviewed your complaint and closed it without further action.'
         : `An admin resolved your complaint. ${OUTCOME[String(p.resolutionAction)] ?? ''}`.trim();
-      const note = text(p.note);
       return {
         title: dismissed ? 'Your complaint was closed' : 'Your complaint was resolved',
-        body: note ? `${outcome}\nAdmin note: ${note}` : outcome,
+        body: outcome,
         link: '/complaints',
       };
     }
