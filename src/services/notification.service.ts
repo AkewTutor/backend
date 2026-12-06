@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import type { NotifChannel, NotificationType } from '@prisma/client';
 
 import { prisma } from '../config/db.js';
+import { enrichNotificationPayload } from './notificationContent.js';
 import ApiError from '../utils/ApiError.js';
 import { send as smsSend } from '../utils/providers/sms.client.js';
 import { send as emailSend } from '../utils/providers/email.client.js';
@@ -142,7 +143,12 @@ export async function dispatchNotification(
       // delivery attempt below records the FAILED outcome.
     }
 
-    const channel = pickChannel(user, payload);
+    const content = enrichNotificationPayload(
+      type,
+      payload,
+      (user as { role?: string } | null)?.role,
+    );
+    const channel = pickChannel(user, content);
 
     const notification = await prisma.notification.create({
       data: {
@@ -153,13 +159,13 @@ export async function dispatchNotification(
         // (InputJsonValue) can't accept `unknown` statically, so narrow
         // it here; a genuine non-JSON value would fail at DB write time
         // with a clear error rather than corrupting silently.
-        payload: payload as Prisma.InputJsonValue,
+        payload: content as Prisma.InputJsonValue,
         channel,
         status: 'QUEUED',
       },
     });
 
-    await attemptDelivery(notification.id, channel, user, type, payload);
+    await attemptDelivery(notification.id, channel, user, type, content);
   } catch {
     // Swallow. Even a failure to write the QUEUED row never propagates
     // back into the caller — the contract is "this function resolves,
