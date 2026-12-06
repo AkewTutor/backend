@@ -23,7 +23,7 @@ export async function listDisputeQueue(
       skip,
       take: limit,
       orderBy: { createdAt: 'desc' },
-      include: { reporter: { select: { role: true } } },
+      include: { reporter: { select: { role: true, name: true } } },
     }),
     prisma.complaintReport.count({ where }),
   ]);
@@ -32,6 +32,7 @@ export async function listDisputeQueue(
   const complaints = rows.map((c) => ({
     id: c.id,
     reporterRole: c.reporter?.role,
+    reporterName: c.reporter?.name ?? null,
     category: c.category,
     status: c.status,
     relatedSessionId: c.relatedSessionId,
