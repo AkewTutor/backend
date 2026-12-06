@@ -232,6 +232,7 @@ export async function resolveDispute(
       complaintId,
       status: data.status,
       resolutionAction: data.resolutionAction,
+      note: data.resolutionNotes,
     });
   }
 
@@ -240,7 +241,8 @@ export async function resolveDispute(
       complaintId,
       status: data.status,
       title: 'Your report is under review',
-      body: 'An admin has started reviewing your report and will update you when it is resolved.',
+      body: `An admin has started reviewing your report and will update you when it is resolved.
+Admin note: ${data.resolutionNotes}`,
     });
   }
 
