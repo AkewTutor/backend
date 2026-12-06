@@ -14,7 +14,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
-    setupFiles: ['./tests/setup/env.setup.ts'],
+    setupFiles: ['./tests/setup/env.setup.ts', './tests/setup/accountStatus.mock.ts'],
     include: ['tests/**/*.test.ts'],
     exclude: ['tests/integration/**', 'tests/e2e/**', 'node_modules/**'],
   },

@@ -29,7 +29,7 @@ vi.mock('../../src/config/db.js', () => ({
 }));
 
 import { verifyAccessToken } from '../../src/utils/jwt.js';
-import { prisma } from '../../src/config/db.js';
+import { isAccountSuspended } from '../../src/utils/accountStatus.js';
 import authMiddleware, { requireRole } from '../../src/middlewares/auth.middleware.js';
 import ApiError from '../../src/utils/ApiError.js';
 
@@ -55,10 +55,10 @@ describe('authMiddleware', () => {
     const req = mockReq({ authorization: 'Bearer valid.token.here' });
     const next = mockNext();
 
-    authMiddleware(req, mockRes(), next);
-
-    expect(req.user).toEqual({ id: 'user-1', role: 'STUDENT' });
-    expect(next).toHaveBeenCalledWith();
+    return authMiddleware(req, mockRes(), next).then(() => {
+      expect(req.user).toEqual({ id: 'user-1', role: 'STUDENT' });
+      expect(next).toHaveBeenCalledWith();
+    });
   });
 
   it('missing Authorization header throws ApiError(401)', () => {
@@ -116,14 +116,19 @@ describe('authMiddleware', () => {
     expect(err.message).toBe('Missing, invalid, or expired token');
   });
 
-  it('does not re-fetch the User row — req.user is built solely from the token payload', () => {
-    (verifyAccessToken as any).mockReturnValue({ id: 'user-1', role: 'STUDENT' });
+  it('rejects a suspended account with ApiError(401) so a suspension applies on the next request', async () => {
+    (verifyAccessToken as any).mockReturnValue({ id: 'user-1', role: 'TUTOR' });
+    (isAccountSuspended as any).mockResolvedValueOnce(true);
     const req = mockReq({ authorization: 'Bearer valid.token.here' });
     const next = mockNext();
 
-    authMiddleware(req, mockRes(), next);
+    await authMiddleware(req, mockRes(), next);
 
-    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    const err = (next as any).mock.calls[0][0];
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.statusCode).toBe(401);
+    expect(err.message).toBe('Account suspended');
+    expect(req.user).toBeUndefined();
   });
 
   it('algorithm-confusion / "none" algorithm token is rejected the same way as any other invalid token', () => {
